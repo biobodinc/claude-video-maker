@@ -76,6 +76,36 @@ class Takes(unittest.TestCase):
     def test_aside_makes_a_loose_match_enough(self):
         self.check("[A long edit takes most of a day.] |.8| [Scratch that.] |.8| A long edit takes a whole day.")
 
+    def test_an_apology_between_two_takes_is_enough(self):
+        self.check("[Read the recipe two times before you turn anything on.]? |1| [Sorry, one more time.] |1.5| Read the recipe twice before you switch anything on.")
+        self.check("[We are making chicken with lemons, beans and roast potatoes.]? |1.2| [No, that's not it.] |1.4| We are making chicken with lemon, beans and crispy potatoes.")
+
+    def test_a_line_taken_back_in_the_same_breath(self):
+        self.check("[A small flame and a big flame reach the same, |.27| no, |.25| wait.] |1.4| A small flame and a big flame reach the same place, just at different speeds.")
+        self.check("[Cut the potatoes into pieces the size, |.2| oh, sorry, let me do that again.] |1.1| Cut the potatoes into pieces the size of a walnut.")
+
+    def test_a_line_taken_back_and_never_said_again_is_flagged(self):
+        self.check("{The dial on your stove only tells you, |.2| no, wait.} |1.2| A pan has no idea what temperature you want.")
+
+    def test_a_word_corrected_and_the_line_said_again(self):
+        self.check("[This costs about fifty dollars.]? |1| [Fifteen.]? |1| This costs about fifteen dollars.")
+        self.check("[We tested nine cameras in two weeks.]? |.9| [Sorry, ten cameras.]? |1.3| We tested ten cameras in two weeks.")
+        self.check("[The battery lasts for ten hours, |.3| no, twelve.] |1| The battery lasts for twelve hours, and charges in one.")
+
+    def test_an_um_does_not_hide_a_false_start(self):
+        self.check("[So the first step is, uh,] |1| So the first step is to turn the water off.")
+
+    def test_a_passage_recorded_again_with_a_line_changed(self):
+        self.check("[There are three kinds of brakes.] |.6| [Rim brakes, disc brakes and, |.7| uh, what's the third one?]? |2| "
+                   "There are three kinds of brakes. |.5| Rim brakes, disc brakes and drum brakes.")
+
+    def test_muttering_between_two_takes(self):
+        self.check("[The chain goes on the smallest ring first.] |1.2| [Is that right?]? |1.6| [Yes.]? |1| The chain goes on the smallest ring first.")
+        self.check("[A tripod keeps the shot steady.] |1| [Hold on a second.] |3| A tripod keeps your shot steady.")
+
+    def test_a_full_stop_that_was_only_heard(self):
+        self.check("[Lay it in the pan skin side.] |1| Lay it in the pan skin side down and do not touch it.")
+
     def test_retry_never_finished(self):
         self.check("Third, plan your pictures before you animate. |1.5| [Third, plan your] |1.2| Do it in that order.")
 
@@ -121,6 +151,36 @@ class Takes(unittest.TestCase):
     # -- things that must survive
     def test_a_verdict_for_the_audience_stays(self):
         self.check("You could write a whole essay. |.6| No, that's too long. |.6| Write one sentence.")
+
+    def test_a_correction_for_the_audience_stays(self):
+        self.check("You could buy a better camera. |.6| No, that's not it. |.6| You could buy a better microphone.")
+        self.check("{You could buy a better camera.} |1| No, that's not it. |1| You could buy a better microphone.")
+
+    def test_one_more_time_can_be_an_exercise(self):
+        self.check("{Lift your left leg off the floor.} |1.2| One more time. |1.2| Lift your right leg off the floor.")
+
+    def test_wait_can_be_the_instruction(self):
+        self.check("{If you see the red light, wait.} |1| If you see the green light, go.")
+        self.check("{All you have to do now is wait.} |1.2| All you have to do later is press start.")
+        self.check("And then I told him, no, no. |1| And then I told him why.")
+
+    def test_a_word_between_for_emphasis_stays(self):
+        self.check("{Put the phone down.} |1.2| Seriously. |1| Put the phone down.")
+
+    def test_things_that_happen_twice_stay(self):
+        self.check("First you mix. |.6| Then you wait. |.6| Then you mix again. |.6| Then you wait again.")
+        self.check("I tried it on Monday. |.5| It failed. |.5| I tried it on Tuesday. |.5| It failed. |.5| I tried it on Wednesday. |.5| It worked.")
+        self.check("What happens if you skip the primer? |1| The paint peels. |.8| What happens if you skip the sanding? |1| The paint peels.")
+
+    def test_a_word_doubled_by_the_grammar_stays(self):
+        self.check("If you want to stay, stay. |.7| If you want to go, go.")
+
+    def test_an_interruption_does_not_announce_another_take(self):
+        self.check("The lens matters more than the body. |1| [Sorry, that was my phone.]? |2| The light matters even more.")
+
+    def test_said_again_with_more_stays(self):
+        self.check("It works. |.7| It works every single time.")
+        self.check("I love this oven. |.8| I love this oven because it heats up fast.")
 
     def test_an_answer_to_a_question_stays(self):
         self.check("Is your video too long? |.4| Yes. |.6| [Then start] |.8| Then start with the ending.")

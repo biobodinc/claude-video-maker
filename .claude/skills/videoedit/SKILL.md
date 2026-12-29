@@ -49,7 +49,7 @@ This writes down every word with its timing, then keeps the hook and the last co
 
 The code goes by sound; you can follow the meaning. Read the `▶` lines from top to bottom as a viewer would hear them:
 
-- **It doesn't add up**: a line is there twice, also in other words, a thought stops halfway, or a sentence leans on one that was cut. Fix it with `ve.py trim short-name --cut w12-w16 --restore w3-w5`.
+- **It doesn't add up**: a line is there twice, also in other words, a thought stops halfway, a remark was meant for the camera (“That should be fine. Moving on.”), or a sentence leans on one that was cut. Fix it with `ve.py trim short-name --cut w12-w16 --restore w3-w5`.
 - **It isn't meant for the viewer**: "no, that's too long", a word to someone in the room, "that was it" at the end. The code knows the usual phrases, not every one. Cut the rest the same way.
 - **Misheard words**, mostly names and numbers: `ve.py spell short-name --fix w94=and`. Captions use the correction and the timing stays.
 - **Flags, and joins marked "to check"** are the person's to decide. Leave them open and ask about each in your message, with its time and what is said there.
