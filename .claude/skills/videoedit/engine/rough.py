@@ -45,6 +45,17 @@ def start(project: Project, recording: str, slug: str = "", title: str = "", hoo
     return video
 
 
+def make_ready(video: Video) -> None:
+    """Rebuild the player's light copies when they are not there, as after a clone or a clean-up."""
+    if not (video.work / "preview.mp4").is_file():
+        say("Making the light copy the player shows")
+        video.check_original()
+        video.work.mkdir(parents=True, exist_ok=True)
+        make_proxy(video.source, video.work / "preview.mp4", probe(video.source), video.fps)
+    if not all((video.work / name).is_file() for name in ("player.wav", "peaks.bin", "level.npy")):
+        prepare_sound(video, video.source)
+
+
 def prepare_sound(video: Video, source: Path) -> None:
     """The light sound files the player and the join check use."""
     sound = read_sound(source, PLAYER_RATE)
@@ -75,10 +86,28 @@ def hear(video: Video) -> Dict[str, Any]:
     video.check_original()
     transcript = transcribe(read_sound(video.source), listener_for(video), lambda line: say(f"  {line}"))
     transcript.update(model=video.meta["model"], made=now())
+    before = video.read("transcript")
     video.write("transcript", transcript)
+    if before:
+        _keep_up(video, before["words"], transcript["words"])
     count = len(transcript["words"])
     say(f"✓ {count} words with timings" + (f"; {len(transcript['unclear'])} sounds I could not make out" if transcript["unclear"] else ""))
     return transcript
+
+
+def _keep_up(video: Video, before: Sequence[Dict[str, Any]], words: Sequence[Dict[str, Any]]) -> None:
+    """Heard again, words have new IDs. Spelling fixes and the storyboard follow the words they were made for."""
+    from . import board
+    cuts = video.read("cuts")
+    if cuts and cuts["spelling"]:
+        old = {word["id"]: word for word in before}
+        fixes = {}
+        for name, text in cuts["spelling"].items():
+            twin = next((word for word in words if word["text"] == old[name]["text"] and abs(word["start"] - old[name]["start"]) < 0.5), None)
+            fixes.update({twin["id"]: text} if twin else {})
+        cuts["spelling"] = fixes
+        video.write("cuts", cuts)
+    board.follow(video)
 
 
 def cut(video: Video, again: bool = False, hook: Optional[str] = None) -> Dict[str, Any]:

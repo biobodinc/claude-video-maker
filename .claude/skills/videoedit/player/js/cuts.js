@@ -99,6 +99,7 @@ export class Timeline {
         start: Math.max(word.start, clip.in / this.fps) + offset,
         end: Math.min(word.end, clip.out / this.fps) + offset,
         clip: clip.id,
+        source: [word.start, word.end],
       });
     }
     return found;

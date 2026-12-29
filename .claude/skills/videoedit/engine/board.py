@@ -8,18 +8,16 @@ from __future__ import annotations
 
 import copy
 import math
-import shutil
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from . import cutlist, rough, scenes, style
-from .core import FORMATS, IMAGE_TYPES, VIDEO_TYPES, Problem, Video, clock, digest, fingerprint, frame_time, load_json, now, save_json, say
-from .doctor import ask_browser, hyperframes_folder
+from .core import FORMATS, IMAGE_TYPES, VIDEO_TYPES, Problem, Video, alone, clock, digest, fingerprint, load_json, now, save_json, say
+from .doctor import ask_browser
 from .media import from_saved, moving, probe, still
 from .takes import ends_sentence
 
-GSAP = Path("dist") / "vendor" / "npm" / "gsap@3.15.0" / "dist" / "gsap.min.js"
 LEAD = 0.12                                                   # seconds a beat starts before its opening word
 EARLY = 0.002                                                 # a reframing lands this much before its frame, so rounding can never make it a frame late
 STILL_SCALE = 0.5
@@ -191,6 +189,35 @@ def _mentioned(board: Dict[str, Any]) -> set:
     return found
 
 
+def follow(video: Video) -> None:
+    """After a second transcription words have new IDs: point every beat at the same words again."""
+    board = video.read("storyboard")
+    if not board:
+        return
+    words, plain = video.need("transcript", "")["words"], lambda text: "".join(letter for letter in text.lower() if letter.isalnum())
+
+    def twin(name: str) -> int:
+        text, start = board["heard"][name]
+        return min(range(len(words)), key=lambda index: abs(words[index]["start"] - start) + (0 if plain(words[index]["text"]) == plain(text) else 3.0))
+
+    def rename(value: Any, first: int, last: int) -> Any:
+        new = lambda name: words[min(max(twin(name), first), last)]["id"]
+        if isinstance(value, dict):
+            return {key: new(item) if key == "at" and item else [new(one) for one in item] if key == "stress" else rename(item, first, last) for key, item in value.items()}
+        return [rename(item, first, last) for item in value] if isinstance(value, list) else value
+
+    places: List[int] = []
+    for beat in board["beats"]:
+        places.append(max(twin(beat["anchor"]["word"]), places[-1] + 1 if places else 0))
+    kept = [(beat, place) for beat, place in zip(board["beats"], places) if place < len(words)]
+    ends = [place - 1 for _, place in kept[1:]] + [len(words) - 1]
+    board["beats"] = [{**beat, "anchor": {"word": words[place]["id"], "text": " ".join(word["text"] for word in words[place:place + 4])}, "visual": rename(beat["visual"], place if index else 0, end)}
+                      for index, ((beat, place), end) in enumerate(zip(kept, ends))]
+    order = {word["id"]: word for word in words}
+    board["heard"] = {name: [order[name]["text"], order[name]["start"]] for name in sorted(_mentioned(board))}
+    video.write("storyboard", board)
+
+
 def _merge(old: Dict[str, Any], new: Dict[str, Any]) -> Dict[str, Any]:
     return {**old, **{key: _merge(old[key], value) if isinstance(value, dict) and isinstance(old.get(key), dict) else value for key, value in new.items()}}
 
@@ -239,6 +266,20 @@ def footage_file(video: Video, visual: Dict[str, Any]) -> Optional[Path]:
         return video.project.find_media(visual["file"], video.project.broll, VIDEO_TYPES | IMAGE_TYPES)
     except Problem:
         return None
+
+
+def wanted(video: Video) -> Optional[List[Any]]:
+    """What the stills have to be drawn from: cut version, board version and the footage in B-roll/. None without a storyboard."""
+    cuts, board = video.read("cuts"), video.read("storyboard")
+    if not cuts or not board:
+        return None
+    files = [footage_file(video, beat["visual"]) for beat in board["beats"] if beat["visual"].get("file")]
+    return [cuts["version"], board["version"], digest([[path.name, path.stat().st_mtime_ns, path.stat().st_size] if path else None for path in files])]
+
+
+def drawn(video: Video) -> Dict[str, Any]:
+    """The stills as they were last drawn."""
+    return load_json(video.work / "board.json", {}) or {}
 
 
 def missing(video: Video, visual: Dict[str, Any]) -> str:
@@ -313,22 +354,17 @@ class Easel:
         return scenes.Footage(name, media.width, media.height, tuple(visual.get("media_focus", (0.5, 0.5))))  # type: ignore[arg-type]
 
 
-def shared_assets(video: Video, folder: Path, look: Dict[str, Any]) -> None:
-    """GSAP and the fonts, next to the pages that use them."""
-    package = hyperframes_folder(video.project)
-    if not package:
-        raise Problem("HyperFrames is not installed.", "Run: ve.py setup")
-    folder.mkdir(parents=True, exist_ok=True)
-    for name, path in {"gsap.min.js": package / GSAP, **style.css(look)[1]}.items():
-        if not (folder / name).is_file():
-            shutil.copyfile(path, folder / name)
-
-
 def draw(video: Video) -> Dict[str, Any]:
     """Bring every still up to date with the cut and the board. Only what changed is drawn again."""
+    with alone(video.work / "board.lock"):
+        return _draw(video)
+
+
+def _draw(video: Video) -> Dict[str, Any]:
+    source = wanted(video)
     easel, pages = Easel(video), video.work / "pages"
-    shared_assets(video, pages / "assets", easel.board["style"])
-    shots, grabs, drawn, notes = [], {}, {}, load_json(video.work / "board.json", {}).get("notes", {})
+    style.put_assets(video.project, pages / "assets", easel.board["style"])
+    shots, grabs, entries, notes = [], {}, {}, drawn(video).get("notes", {})
     for place in easel.placed:
         beat, visual, path = easel.beat(place), easel.visual(place["id"]), footage_file(video, easel.beats[place["id"]]["visual"])
         entry = {"line": place["line"], "frames": beat.frames, "missing": missing(video, visual), "advice": _advice(easel, beat, visual, path), "stills": {}, "moves": {}}
@@ -354,7 +390,7 @@ def draw(video: Video) -> Dict[str, Any]:
                 (pages / f"{beat.id}-{name}.html").write_text(page, encoding="utf-8")
                 size = FORMATS[name]
                 shots.append({"url": (pages / f"{beat.id}-{name}.html").as_uri(), "out": str(video.work / "board" / still_name), "timeline": f"{beat.id}-{name}", "at": scene.settled, "width": size["width"], "height": size["height"]})
-        drawn[beat.id] = entry
+        entries[beat.id] = entry
     needed = {path: grab for path, grab in grabs.items() if not path.is_file()} if shots else {}
     with ThreadPoolExecutor(4) as pool:
         list(pool.map(lambda item: still(item[1][0], item[1][1], item[0], (1920, 1920), item[1][2]), needed.items()))
@@ -362,12 +398,12 @@ def draw(video: Video) -> Dict[str, Any]:
     if shots:
         found = ask_browser(video.project, {"task": "stills", "pages": shots, "scale": STILL_SCALE})["notes"]
         notes.update({Path(shot["out"]).name: found[shot["timeline"]] for shot in shots})
-    notes = {still_name: notes.get(still_name, []) for entry in drawn.values() for still_name in entry["stills"].values()}
-    for entry in drawn.values():
+    notes = {still_name: notes.get(still_name, []) for entry in entries.values() for still_name in entry["stills"].values()}
+    for entry in entries.values():
         entry["advice"] += [f"{FORMATS[name]['label']}: {line}" for name, still_name in entry["stills"].items() for line in notes[still_name]]
-    result = {"at": now(), "cut_version": easel.cuts["version"], "board_version": easel.board["version"], "beats": drawn, "notes": notes}
+    result = {"at": now(), "from": source, "beats": entries, "notes": notes}
     save_json(video.work / "board.json", result)
-    _tidy(video.work / "board", {name for entry in drawn.values() for name in entry["stills"].values()})
+    _tidy(video.work / "board", {name for entry in entries.values() for name in entry["stills"].values()})
     _tidy(pages / "assets", {path.name for path in grabs}, "take-*", "media-*")
     return result
 
@@ -417,17 +453,17 @@ def _moves(moves: Dict[str, str]) -> List[str]:
     return list(moves.values())[:1] if len(set(moves.values())) == 1 else [f"{FORMATS[name]['label']}: {text}" for name, text in moves.items()]
 
 
-def describe(video: Video, drawn: Dict[str, Any]) -> str:
+def describe(video: Video, drawing: Dict[str, Any]) -> str:
     easel, lines, rate = Easel(video), [], float(video.fps)
-    for place in easel.placed:
-        entry, beat = drawn["beats"][place["id"]], easel.beats[place["id"]]
-        lines.append(f"{place['id']:>4}  {clock(place['from'] / rate)}  {(place['to'] - place['from']) / rate:.1f} s  {beat['visual']['kind']}: “{place['line']}”")
+    for number, place in enumerate(easel.placed, 1):
+        entry, beat = drawing["beats"][place["id"]], easel.beats[place["id"]]
+        lines.append(f"{number:>2}. {place['id']:<4} {clock(place['from'] / rate)}  {(place['to'] - place['from']) / rate:.1f} s  {beat['visual']['kind']}: “{place['line']}”")
         lines += [f"        {text}" for text in _moves(entry["moves"])]
         lines += [f"      ! Missing footage: {entry['missing']}"] if entry["missing"] else []
         lines += [f"      ! {line}" for line in entry["advice"]]
-    resting = [beat["id"] for beat in easel.board["beats"] if beat["id"] not in drawn["beats"]]
+    resting = [beat["id"] for beat in easel.board["beats"] if beat["id"] not in drawing["beats"]]
     if resting:
         lines.append(f"Resting, because all their words are trimmed: {', '.join(resting)}")
-    gone = sum(bool(entry["missing"]) for entry in drawn["beats"].values())
+    gone = sum(bool(entry["missing"]) for entry in drawing["beats"].values())
     lines.append(f"{len(easel.placed)} beats, {easel.timeline.seconds:.1f} s, version {easel.board['version']}, " + ("approved" if easel.board["approved"] else "not approved yet") + (f", {gone} with missing footage" if gone else "") + ".")
     return "\n".join(lines)

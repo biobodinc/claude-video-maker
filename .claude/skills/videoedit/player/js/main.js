@@ -1,112 +1,138 @@
 /** Opens the video, switches between the three steps, and keeps up with changes made on disk. */
 import { connect } from "./backend.js";
-import { CutStore } from "./store.js";
+import { Storyboard } from "./board.js";
+import { clock, el, icon, toast } from "./dom.js";
+import { Edit } from "./edit.js";
 import { RoughCut } from "./rough.js";
-import { clock, el } from "./dom.js";
+import { CutStore } from "./store.js";
 
 const LOOK_EVERY = 1500;
-const view = document.getElementById("view"), tabs = document.getElementById("tabs"), saved = document.getElementById("saved");
+const view = document.getElementById("view"), tabs = document.getElementById("tabs"), saved = document.getElementById("saved"), copy = document.getElementById("copy");
 
 const STEPS = [
-  { id: "rough-cut", name: "Rough cut", ready: (state) => state.cuts, missing: "No rough cut yet. Ask Claude to run it, or use: ve.py rough" },
-  { id: "storyboard", name: "Storyboard", ready: (state) => state.board, missing: "No storyboard yet. Claude draws it while you review the rough cut." },
-  { id: "edit", name: "Edit", ready: (state) => state.render, missing: "Nothing is rendered yet. Rendering starts once you approve the rough cut and the storyboard." },
+  { id: "rough-cut", name: "Rough cut", doc: "cuts", missing: "No rough cut yet. Ask Claude to run it, or use: ve.py rough",
+    make: async (app) => {
+      const [peaks] = await Promise.all([app.desk.peaks(), document.fonts.load("500 12px Barlow"), document.fonts.load("600 13px 'Barlow Condensed'")]);
+      return new RoughCut(app.desk, app.state, app.store, peaks);
+    } },
+  { id: "storyboard", name: "Storyboard", doc: "board", missing: "No storyboard yet. Claude draws it while you review the rough cut.", make: (app) => new Storyboard(app) },
+  { id: "edit", name: "Edit", doc: "render", early: true, make: (app) => new Edit(app) },
 ];
+const SHAPES = { long: "16:9", short: "9:16" };
 
-async function start() {
-  const desk = await connect();
-  if (!desk.slug) return listVideos(await desk.videos());
-  const state = await desk.state();
-  document.title = state.video.title;
-  document.getElementById("title").textContent = state.video.title;
-  const app = { desk, state, views: {} };
-  globalThis.videodesk = app;                                   // for tests, and for a look around from the console
-  if (state.cuts) app.store = watchSaving(new CutStore(desk, state), desk);
-  drawTabs(app);
-  addEventListener("hashchange", () => openStep(app));
-  addEventListener("keydown", (event) => keys(app, event));
-  await openStep(app);
-  keepUp(app);
-}
+class App {
+  constructor(desk, state, before) {
+    Object.assign(this, { desk, state, before, views: {}, format: before.format ?? "long" });
+    this.refresh = this.refresh.bind(this);
+    if (state.cuts) this.store = watchSaving(new CutStore(desk, state), desk);
+  }
 
-function listVideos(videos) {
-  if (!videos.length) return view.replaceChildren(el("p.empty", {}, "No videos yet. Put a recording in raw/ and ask Claude to edit it."));
-  view.replaceChildren(el("div", { style: "max-width:720px;margin:32px auto;padding:0 16px;display:grid;gap:8px" }, el("h2", {}, "Your videos"),
-    videos.map((video) => el("a", { href: video.slug, style: "color:inherit;text-decoration:none;display:flex;gap:16px;padding:14px;background:var(--panel);border:1px solid var(--line);border-radius:7px" },
-      el("strong", {}, video.title), el("span.soft.time", {}, clock(video.duration)),
-      el("span", { style: "margin-left:auto" }, video.approved.board ? "Storyboard approved" : video.approved.cut ? "Rough cut approved" : "Waiting for your review")))));
+  get step() { return STEPS.find((step) => `#${step.id}` === location.hash) ?? STEPS[0]; }
+  get formats() { return this.state.board?.formats ?? Object.keys(SHAPES); }
+  formatName(format) { return SHAPES[format]; }
+
+  /** The 16:9 and 9:16 buttons. Both tabs share the choice. */
+  shapes(changed) {
+    const node = el("div.shapes", { role: "group", "aria-label": "Shape" });
+    const pick = (format) => (this.format = format, changed());
+    const show = () => {
+      if (!this.formats.includes(this.format)) this.format = this.formats[0];
+      node.hidden = this.formats.length < 2;
+      node.replaceChildren(...this.formats.map((format) => el(`button.${format}`, { "aria-pressed": String(format === this.format), onclick: () => pick(format) }, SHAPES[format])));
+    };
+    return { node, show, pick };
+  }
+
+  async open() {
+    const { step, state, views } = this;
+    for (const other of Object.values(views)) if (other !== views[step.id]) other.hide?.();
+    this.drawTabs();
+    if (!state[step.doc] && !(step.early && state.cuts)) return view.replaceChildren(el("p.empty", {}, step.missing ?? STEPS[0].missing));
+    if (!views[step.id]) {
+      views[step.id] = await step.make(this);
+      if (views[step.id].notes) views[step.id].notes.draft = this.before.drafts?.[step.id];
+    }
+    if (this.step !== step) return;                                              // they moved on while it was being made
+    view.replaceChildren(views[step.id].node);
+    views[step.id].wake?.();
+  }
+
+  drawTabs() {
+    tabs.replaceChildren(...STEPS.map((step) => {
+      const doc = this.state[step.doc], mark = doc?.approved ? icon("tick") : doc ? el("i.dot", { title: "Waiting for you" }) : null;
+      return el("button", { role: "tab", "aria-selected": String(step === this.step), onclick: () => (location.hash = step.id) }, step.name, mark);
+    }));
+  }
+
+  key(event) {
+    if (/^(INPUT|TEXTAREA|SELECT)$/.test(event.target.tagName) || event.isComposing) return;
+    if (event.key === " " && event.target.closest("button, a")) return;          // Space presses the focused button
+    if (this.views[this.step.id]?.key?.(event) !== false) event.preventDefault();
+  }
+
+  // ---------------------------------------------------------------- changes made by Claude while the page is open
+
+  async keepUp() {
+    const stamp = await this.desk.stamp().then(JSON.stringify).catch(() => null);
+    if (stamp && this.seen && stamp !== this.seen) await this.refresh().catch(() => {});
+    this.seen = stamp ?? this.seen;
+    setTimeout(() => this.keepUp(), LOOK_EVERY);
+  }
+
+  /** Read everything again and show it. A trim that is still being saved is left alone. */
+  async refresh() {
+    const state = await this.desk.state(), { store } = this;
+    Object.assign(this.state, { jobs: {}, progress: null }, state);
+    if (store && state.cuts && !store.unsaved && !store.saving) {
+      if (state.cuts.version !== store.cuts.version) store.adopt(state.cuts, state.joins);
+      else Object.assign(store, { cuts: { ...store.cuts, approved: state.cuts.approved }, joins: state.joins });
+      store.tell("saved");
+    } else if (!store && state.cuts) this.store = watchSaving(new CutStore(this.desk, state), this.desk);
+    for (const one of Object.values(this.views)) one.update?.(this.state);
+    this.drawTabs();
+    if (!this.views[this.step.id]) await this.open();
+  }
+
+  /** What a hosted page puts back when a new version of it loads. */
+  remember() {
+    return { format: this.format, drafts: Object.fromEntries(Object.entries(this.views).flatMap(([id, one]) => (one.notes?.draft ? [[id, one.notes.draft]] : []))) };
+  }
 }
 
 function watchSaving(store, desk) {
-  const show = (text, trouble = false) => (saved.textContent = text, saved.classList.toggle("trouble", trouble));
+  const show = (text, trouble = false) => (saved.textContent = text, saved.classList.toggle("trouble", trouble), (copy.hidden = !desk.hosted || Boolean(desk.doc)));
+  const settled = () => show(`${desk.where} · version ${store.cuts.version}`);
   store.addEventListener("saving", () => show("Saving…"));
-  store.addEventListener("saved", () => show(`${desk.where} · version ${store.cuts.version}`));
+  store.addEventListener("saved", settled);
   store.addEventListener("trouble", () => show(store.problem, true));
-  show(`${desk.where} · version ${store.cuts.version}`);
+  settled();
   addEventListener("beforeunload", (event) => (store.unsaved || store.saving) && event.preventDefault());
   return store;
 }
 
-// ---------------------------------------------------------------- steps
-
-const currentStep = () => STEPS.find((step) => `#${step.id}` === location.hash) ?? STEPS[0];
-
-function drawTabs(app) {
-  tabs.replaceChildren(...STEPS.map((step) => el("button", { role: "tab", "aria-selected": String(step === currentStep()), onclick: () => (location.hash = step.id) }, step.name)));
+function listVideos(videos) {
+  if (!videos.length) return view.replaceChildren(el("p.empty", {}, "No videos yet. Put a recording in raw/ and ask Claude to edit it."));
+  view.replaceChildren(el("div.videos", {}, el("h2", {}, "Your videos"), videos.map((video) => el("a", { href: video.slug },
+    el("strong", {}, video.title), el("span.soft.time", {}, clock(video.duration)),
+    el("span", {}, video.approved.edit ? "Finished" : video.approved.board ? "Storyboard approved" : video.approved.cut ? "Rough cut approved" : "Waiting for your review")))));
 }
 
-async function openStep(app) {
-  const step = currentStep();
-  for (const other of Object.values(app.views)) if (other !== app.views[step.id]) other.hide?.();
-  drawTabs(app);
-  if (!step.ready(app.state)) return view.replaceChildren(el("p.empty", {}, step.missing));
-  app.views[step.id] ??= await makeView(app, step.id);
-  view.replaceChildren(app.views[step.id].node);
-  app.views[step.id].wake?.();
+async function start(before) {
+  const desk = await connect();
+  if (!desk.slug) return listVideos(await desk.videos());
+  const app = new App(desk, await desk.state(), before ?? {});
+  globalThis.videodesk = app;                                   // for tests, and for a look around from the console
+  document.title = document.getElementById("title").textContent = app.state.video.title;
+  copy.onclick = () => navigator.clipboard.writeText(desk.summary()).then(() => toast("Copied. Paste it in the chat with Claude."), () => toast("The browser did not allow copying."));
+  globalThis.claude?.hot?.snapshot?.(() => app.remember());
+  addEventListener("hashchange", () => app.open());
+  addEventListener("keydown", (event) => app.key(event));
+  addEventListener("click", ({ detail, target }) => detail && target.closest("button")?.blur());        // after a mouse click, Space plays again
+  await app.open();
+  app.keepUp();
 }
 
-async function makeView(app, id) {
-  const { desk, state, store } = app;
-  if (id === "rough-cut") {
-    const [reply] = await Promise.all([fetch(desk.media("work/peaks.bin")), document.fonts.load("500 12px Barlow"), document.fonts.load("600 13px 'Barlow Condensed'")]);
-    return new RoughCut(desk, state, store, new Uint8Array(await reply.arrayBuffer()));
-  }
-  throw new Error(`There is no step called ${id}.`);
-}
-
-function keys(app, event) {
-  if (/^(INPUT|TEXTAREA|SELECT)$/.test(event.target.tagName) || event.isComposing) return;
-  if (event.key === " " && event.target.closest("button, a")) return;               // Space presses the focused button
-  if (app.views[currentStep().id]?.key?.(event) !== false) event.preventDefault();
-}
-
-// ---------------------------------------------------------------- changes made by Claude while the page is open
-
-function keepUp(app) {
-  let last = null;
-  const look = async () => {
-    const stamp = await app.desk.stamp().catch(() => null);
-    if (stamp) {
-      const text = JSON.stringify(stamp);
-      if (last !== null && text !== last) await absorb(app, stamp);
-      last = text;
-    }
-    setTimeout(look, LOOK_EVERY);
-  };
-  look();
-}
-
-async function absorb(app, stamp) {
-  const { store } = app, state = await app.desk.state();
-  Object.assign(app.state, state);
-  if (store && state.cuts && !store.unsaved && !store.saving) {
-    if (state.cuts.version !== store.cuts.version) store.adopt(state.cuts, state.joins);
-    else Object.assign(store, { cuts: { ...store.cuts, approved: state.cuts.approved }, joins: state.joins });
-  } else if (!store && state.cuts) app.store = watchSaving(new CutStore(app.desk, state), app.desk);
-  const listening = ["waiting", "running"].includes(stamp.jobs.listen?.state);
-  if (app.views["rough-cut"]) (app.views["rough-cut"].listening = listening, app.views["rough-cut"].showChecks());
-  for (const later of Object.values(app.views)) later.update?.(state, stamp);
-  if (!app.views[currentStep().id] && currentStep().ready(state)) await openStep(app);
-}
-
-start().catch((error) => view.replaceChildren(el("p.empty", {}, `The player could not open: ${error.message}`)));
+const failed = (error) => view.replaceChildren(el("p.empty", {}, `The player could not open: ${error.message}`));
+const hot = globalThis.claude?.hot;
+if (hot?.ready) hot.ready((data) => start(data).catch(failed));
+else start(hot?.data).catch(failed);

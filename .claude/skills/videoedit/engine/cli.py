@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import sys
+from pathlib import Path
 from typing import Any, Dict, List
 
-from .core import Problem, Project, Video, clock, frame_time, say
+from .core import Problem, Project, Video, clock, say, tree
 
 
 # ---------------------------------------------------------------- setup
@@ -91,6 +93,133 @@ def print_joins(result: Dict[str, Any]) -> None:
             say(f"  {join['id']} at {clock(join['at'])} ({join['left']}→{join['right']}): " + "; ".join(join["notes"]))
 
 
+# ---------------------------------------------------------------- storyboard
+
+def cmd_beats(project: Project, args: argparse.Namespace) -> None:
+    from . import board
+    video = Video.open(project, args.video)
+    say(json.dumps(board.skeleton(video), ensure_ascii=False, indent=1) if args.json else board.describe_split(video))
+
+
+def cmd_reference(project: Project, args: argparse.Namespace) -> None:
+    from . import reference, rough
+    video = Video.open(project, args.video)
+    path = reference.find(video, args.file)
+    result = reference.study(video, path, None if args.no_speech else rough.listener_for(video))
+    meta = video.meta
+    if meta.get("reference") != project.relative(path):
+        meta["reference"] = project.relative(path)
+        video.write("video", meta)
+    say(reference.describe(result, f"videos/{video.slug}/work"))
+
+
+def cmd_board(project: Project, args: argparse.Namespace) -> None:
+    """Save a plan if one is given, then draw what changed and say what the board holds."""
+    from . import board
+    video = Video.open(project, args.video)
+    if args.plan and args.change:
+        raise Problem("Use --plan for a whole storyboard or --change for some of its beats, not both.")
+    if args.plan or args.change or args.drop:
+        board.save_plan(video, read_plan(args.plan or args.change) if args.plan or args.change else {}, change=not args.plan, drop=args.drop, note=args.for_note)
+    say(board.describe(video, board.draw(video)))
+    say(f"Stills: videos/{video.slug}/work/board/")
+
+
+def read_plan(where: str) -> Dict[str, Any]:
+    try:
+        plan = json.loads(sys.stdin.read() if where == "-" else Path(where).read_text("utf-8"))
+    except OSError:
+        raise Problem(f"There is no file {where}.") from None
+    except ValueError as error:
+        raise Problem(f"The plan is not valid JSON: {error}") from None
+    if not isinstance(plan, dict):
+        raise Problem("A plan is an object with a list of beats.", 'Like {"beats": [{"at": "w5", "visual": {"kind": "talk"}}]}')
+    return plan
+
+
+# ---------------------------------------------------------------- the finished video
+
+def cmd_render(project: Project, args: argparse.Namespace) -> int:
+    from . import render
+    video = Video.open(project, args.video)
+    result = render.render(video)
+    say(render.describe(video, result))
+    return 1 if any(report["wrong"] for report in result["sync"].values()) else 0
+
+
+# ---------------------------------------------------------------- the look
+
+def cmd_font(project: Project, args: argparse.Namespace) -> None:
+    from . import style
+    font = style.fetch_font(args.family, args.weight)
+    say(f"✓ {font['family']} {font['weight']}. In a plan's style, under \"headline\" or \"text\":")
+    say(json.dumps(font, ensure_ascii=False))
+
+
+def cmd_style(project: Project, args: argparse.Namespace) -> None:
+    from . import board, style
+    if args.action == "use":
+        video = Video.open(project, args.video)
+        if not (style.SAVED / "style.json").is_file():
+            raise Problem("There is no saved style yet.", "Save one with: ve.py style save <video> --said \"their words\"")
+        board.save_plan(video, {"style": style.starting_style()}, change=True)
+        say(board.describe(video, board.draw(video)))
+        return
+    video = Video.open(project, args.video) if args.video or list(project.videos.glob("*/video.json")) else None
+    saved = video.read("storyboard") if video else None
+    look = saved["style"] if saved else style.starting_style()
+    if args.action == "save":
+        if not saved:
+            raise Problem("There is no storyboard to take a style from yet.")
+        if not args.said.strip():
+            raise Problem("Saving a style changes how every later video starts, so it needs the person's yes.", 'Ask them, then: ve.py style save <video> --said "their words"')
+        folder = style.keep(look, video.slug, args.name)                                             # type: ignore[union-attr]
+        say(f"✓ Saved as the codevideostyle skill: {project.relative(folder)}/. New storyboards start from it.")
+        return
+    words = style.in_words(look)
+    say(f"{look['name']}, " + (f"as used in “{video.slug}”" if saved and video else "the style a new storyboard starts from"))
+    for name in ("headline", "text", "colours", "captions"):
+        say(f"  {name.capitalize()}: {words[name]}".replace("`", ""))
+    motion = look["motion"]
+    say(f"  Motion: in {motion['enter']:g} s, out {motion['leave']:g} s, {motion['ease']}; punch-in {motion['punch']:g}×, creep {motion['push']:.0%}")
+    if args.action == "card":
+        out = (video.work if video else project.tools) / "style.png"
+        say(f"  Picture: {project.relative(style.card(project, look, out))}")
+
+
+# ---------------------------------------------------------------- where things stand
+
+def cmd_status(project: Project, args: argparse.Namespace) -> None:
+    from . import review
+    slugs = [Video.open(project, args.video).slug] if args.video else sorted(path.parent.name for path in project.videos.glob("*/video.json"))
+    if not slugs:
+        say("No videos yet. Put a recording in raw/, then: ve.py new <recording>")
+    for slug in slugs:
+        say(review.describe_progress(Video(project, slug)))
+
+
+def cmd_smoke(project: Project, args: argparse.Namespace) -> int:
+    from . import smoke
+    clip = smoke.pick_clip(project, args.clip)
+    say(f"Testing with {project.relative(clip)}")
+    report = smoke.Smoke(project, clip).run()
+    say()
+    say(tree(project.root, skip=(".git", ".tools", "__pycache__"), deepest=3))
+    failed = [step for step in report["steps"] if not step["ok"]]
+    say()
+    say("Failed:" if failed or report["setup_trouble"] else "Nothing failed.")
+    for step in failed:
+        say(f"  {step['step']}: {step['detail']}")
+    for line in report["setup_trouble"]:
+        say(f"  During setup, got round: {line}")
+    say(f"The test frame: {smoke.FOLDER}/frame.png")
+    return 1 if failed else 0
+
+
+def cmd_tree(project: Project, args: argparse.Namespace) -> None:
+    say(tree(project.root, skip=(".git", ".tools", "__pycache__"), deepest=args.depth))
+
+
 # ---------------------------------------------------------------- reviewing
 
 def cmd_open(project: Project, args: argparse.Namespace) -> None:
@@ -126,10 +255,12 @@ def cmd_notes(project: Project, args: argparse.Namespace) -> None:
     if args.add:
         note = review.add_note(video, args.stage, args.add, args.at, args.beat)
         say(f"✓ Added {note['id']}")
-    if args.done:
-        note = review.change_note(video, args.done, state="done", reply=args.reply)
-        say(f"✓ {note['id']} done" + (f": {note['reply']}" if note["reply"] else ""))
-    if not (args.add or args.done):
+    if args.done or args.answer:
+        if args.answer and not args.reply:
+            raise Problem("An answer needs words.", 'Use --answer n3 --reply "what you want to tell them"')
+        note = review.change_note(video, args.done or args.answer, state="done" if args.done else None, reply=args.reply)
+        say(f"✓ {note['id']} {'done' if args.done else 'answered, and still open'}" + (f": {note['reply']}" if note["reply"] else ""))
+    if not (args.add or args.done or args.answer):
         say(review.describe_notes(review.open_notes(video)))
 
 
@@ -177,6 +308,31 @@ def build_parser() -> argparse.ArgumentParser:
     joins = add("joins", cmd_joins, "check every join in the current cut")
     joins.add_argument("--quick", action="store_true", help="measure only, without listening again")
 
+    add("beats", cmd_beats, "suggest how to split the cut into beats, with word IDs").add_argument("--json", action="store_true", help="as a plan to fill in")
+    study = add("reference", cmd_reference, "measure a reference video's pacing and draw a sheet of its shots")
+    study.add_argument("file", nargs="?", default="", help="file name in references/ (not needed when the video already has one)")
+    study.add_argument("--no-speech", action="store_true", help="skip listening to it")
+    board = add("board", cmd_board, "make, change or redraw the storyboard")
+    board.add_argument("--plan", default="", metavar="FILE", help="the whole storyboard as JSON, or - to read it from the input")
+    board.add_argument("--change", default="", metavar="FILE", help="only the beats to change, in the same form")
+    board.add_argument("--drop", action="append", default=[], metavar="b4", help="take a beat off the board")
+    board.add_argument("--for-note", default="", metavar="n3", help="the note that asked for this; keeps an approved storyboard approved")
+    add("render", cmd_render, "build both videos from the approved cut and storyboard; only changed beats are rendered again")
+
+    font = add("font", cmd_font, "get an open-licensed font by name", video=False)
+    font.add_argument("family", help="as on fontsource.org, like \"Archivo Black\"")
+    font.add_argument("--weight", type=int, default=700)
+    look = commands.add_parser("style", help="show a style, draw it, keep it for later videos, or use the kept one")
+    look.set_defaults(run=cmd_style)
+    look.add_argument("action", choices=("show", "card", "save", "use"))
+    look.add_argument("video", nargs="?")
+    look.add_argument("--name", default="", help="what to call it when saving")
+    look.add_argument("--said", default="", help="for save: the person's own words agreeing to it")
+
+    add("status", cmd_status, "where each video stands and what comes next")
+    add("smoke", cmd_smoke, "prove that every tool works, on a test clip", video=False).add_argument("clip", nargs="?", default="", help="a clip in raw/ (default: a test clip, or the smallest one)")
+    add("tree", cmd_tree, "show the project's folders", video=False).add_argument("--depth", type=int, default=3)
+
     player = add("open", cmd_open, "open the player in the browser")
     player.add_argument("--port", type=int, default=4747)
     player.add_argument("--no-browser", action="store_true", help="only print the address")
@@ -184,15 +340,16 @@ def build_parser() -> argparse.ArgumentParser:
     wait.add_argument("stage", choices=("cut", "board", "edit"))
     wait.add_argument("--minutes", type=float, default=0, help="stop waiting after this long (default: never)")
     approve = add("approve", cmd_approve, "record an approval the person gave in chat")
-    approve.add_argument("stage", choices=("cut", "board"))
+    approve.add_argument("stage", choices=("cut", "board", "edit"))
     approve.add_argument("--said", required=True, help="the person's own words")
     notes = add("notes", cmd_notes, "list open notes, add one, or answer one")
     notes.add_argument("--add", default="", metavar="TEXT")
     notes.add_argument("--stage", choices=("cut", "board", "edit"), default="edit")
     notes.add_argument("--at", type=float, default=0, metavar="SECONDS")
     notes.add_argument("--beat", default="")
-    notes.add_argument("--done", default="", metavar="n3")
-    notes.add_argument("--reply", default="", help="what was changed, shown under the note")
+    notes.add_argument("--done", default="", metavar="n3", help="the change is made")
+    notes.add_argument("--answer", default="", metavar="n3", help="reply but leave the note open, when something is needed from them first")
+    notes.add_argument("--reply", default="", help="what was changed or is needed, shown under the note")
     return parser
 
 

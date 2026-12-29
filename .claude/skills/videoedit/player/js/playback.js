@@ -3,7 +3,7 @@
  *
  * Sound is the clock: every piece is scheduled to the sample, so a join sounds exactly as it will
  * in the finished video. Two stacked videos take turns: while one plays, the other is already
- * rolling up to the next cut, so the picture never stalls either.
+ * rolling up to the next cut, so the picture never stalls either. Without videos it plays sound alone.
  */
 const RATE = 24000, HEADER = 44, CHUNK = 10 * RATE;       // the player's sound file: 16-bit mono WAV
 const AHEAD = 3, BLOCK = 2;                               // seconds scheduled ahead, and at a time
@@ -12,10 +12,12 @@ const PREROLL = 0.18;
 
 /** Reads the sound file in chunks, so an hour-long recording opens at once. */
 class SoundFile {
-  constructor(url) {
-    this.url = url;
+  /** `source` is one address, or {parts: [addresses], chunks: how many chunks each part holds} for a hosted copy of a long recording. */
+  constructor(source) {
+    this.parts = source.parts ?? [source];
+    this.each = source.chunks ?? Infinity;
     this.chunks = new Map();
-    this.whole = null;
+    this.whole = new Map();
   }
 
   chunk(index) {
@@ -24,19 +26,20 @@ class SoundFile {
   }
 
   async fetchChunk(index) {
-    if (this.whole) return this.cut(index);
-    const first = HEADER + index * CHUNK * 2;
-    const reply = await fetch(this.url, { headers: { Range: `bytes=${first}-${first + CHUNK * 2 - 1}` } });
+    const part = Math.floor(index / this.each), place = index % this.each, first = HEADER + place * CHUNK * 2;
+    if (this.whole.has(part)) return this.cut(part, place);
+    if (!this.parts[part]) return new Int16Array(0);
+    const reply = await fetch(this.parts[part], { headers: { Range: `bytes=${first}-${first + CHUNK * 2 - 1}` } });
     if (reply.status === 416) return new Int16Array(0);
     if (!reply.ok) throw new Error(`The sound did not load (${reply.status}).`);
     const bytes = await reply.arrayBuffer();
     if (reply.status === 206) return new Int16Array(bytes, 0, bytes.byteLength >> 1);
-    this.whole = new Int16Array(bytes, HEADER, (bytes.byteLength - HEADER) >> 1);       // this server sends whole files only
-    return this.cut(index);
+    this.whole.set(part, new Int16Array(bytes, HEADER, (bytes.byteLength - HEADER) >> 1));       // this server sends whole files only
+    return this.cut(part, place);
   }
 
-  cut(index) {
-    return this.whole.subarray(index * CHUNK, (index + 1) * CHUNK);
+  cut(part, place) {
+    return this.whole.get(part).subarray(place * CHUNK, (place + 1) * CHUNK);
   }
 
   async samples(start, count) {
@@ -52,17 +55,37 @@ class SoundFile {
   }
 }
 
+/** What is left to play from a moment of the recording on, as pieces. At the very end it starts over. */
+export function piecesFrom(clips, rate, time) {
+  const all = clips.map((clip) => ({ start: clip.in / rate, end: clip.out / rate }));
+  const rest = all.filter((piece) => piece.end > time + 1.5 / rate);
+  if (!rest.length) return all;
+  if (rest[0].start < time) rest[0] = { ...rest[0], start: Math.floor(time * rate + 1e-3) / rate };
+  return rest;
+}
+
+/** Clips that only touch play as one, as they do in the finished video. */
+function joined(pieces) {
+  const found = [];
+  for (const { start, end } of pieces.filter((piece) => piece.end - piece.start > 0.001)) {
+    const last = found.at(-1);
+    if (last && Math.abs(last.end - start) < 1e-4) last.end = end;
+    else found.push({ start, end });
+  }
+  return found;
+}
+
 export class Playback extends EventTarget {
-  /** `videos` are two stacked <video> elements showing the same preview file. */
-  constructor(videos, videoUrl, soundUrl, rate) {
+  /** `videos` are two stacked <video> elements showing the same preview file, or an empty list. */
+  constructor(videos, videoUrl, sound, rate) {
     super();
     Object.assign(this, { videos, rate, front: 0, time: 0, playing: false, run: 0, drift: [] });
-    this.sound = new SoundFile(soundUrl);
+    this.sound = new SoundFile(sound);
     for (const video of videos) {
       Object.assign(video, { muted: true, playsInline: true, preload: "auto", src: videoUrl });
       video.addEventListener("seeked", () => this.settle(video));
     }
-    videos[0].classList.add("on");
+    videos[0]?.classList.add("on");
   }
 
   /** Show the frame at a moment of the recording. Fast scrubbing skips to the newest request. */
@@ -74,6 +97,7 @@ export class Playback extends EventTarget {
   }
 
   show(video, time) {
+    if (!video) return;
     const middle = (Math.floor(time * this.rate + 1e-3) + 0.5) / this.rate;
     if (video.seeking) video.wanted = middle;
     else if (Math.abs(video.currentTime - middle) > 1e-3) video.currentTime = middle;
@@ -91,7 +115,7 @@ export class Playback extends EventTarget {
     this.pause();
     const run = ++this.run;
     let at = 0;
-    this.pieces = pieces.filter((piece) => piece.end - piece.start > 0.001).map(({ start, end }) => {
+    this.pieces = joined(pieces).map(({ start, end }) => {
       const first = Math.round(start * RATE), count = Math.round(end * RATE) - first;
       const piece = { start, first, count, at, length: count / RATE };
       at += count / RATE;
@@ -182,7 +206,7 @@ export class Playback extends EventTarget {
   /** Get the hidden video rolling so it reaches the next cut exactly when the sound does. */
   cue(heard) {
     const next = this.pieces[this.index + 1];
-    if (!next) return;
+    if (!next || !this.videos.length) return;
     const video = this.videos[1 - this.front], lead = next.at - heard, roll = Math.min(PREROLL, next.start);
     if (this.cued !== this.index + 1) {
       this.cued = this.index + 1;
@@ -194,6 +218,7 @@ export class Playback extends EventTarget {
 
   cutTo(index) {
     this.index = index;
+    if (!this.videos.length) return;
     this.videos[this.front].pause();
     this.videos[this.front].classList.remove("on");
     this.front = 1 - this.front;
@@ -202,6 +227,7 @@ export class Playback extends EventTarget {
 
   /** Keep the picture on the sound: nudge small drifts, jump over big ones. */
   follow(video, target) {
+    if (!video) return;
     if (video.paused) video.play().catch(() => {});
     if (video.seeking) return;
     const drift = video.currentTime - target;

@@ -95,7 +95,7 @@ async function main(request) {
     page.on("console", (message) => message.type() === "error" && errors.push(message.text()));
     await page.goto(request.url, { waitUntil: "load" });
     await walk(page, request.steps);
-    await page.screenshot({ path: request.out, fullPage: Boolean(request.fullPage) });
+    await page.screenshot({ path: request.out, fullPage: Boolean(request.fullPage), ...(/\.jpe?g$/.test(request.out) ? { type: "jpeg", quality: 88 } : {}) });
     return { out: request.out, errors, value: request.read ? await page.evaluate(request.read) : null };
   } finally {
     await browser.close();

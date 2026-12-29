@@ -23,7 +23,7 @@ from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence, Tupl
 import numpy as np
 
 from . import board, cutlist, review, scenes, style, sync
-from .core import AUDIO_RATE, FORMATS, Problem, Video, clock, digest, ffmpeg, fingerprint, memory_size, now, run, save_json, say, write_atomic
+from .core import AUDIO_RATE, FORMATS, Problem, Video, alone, clock, digest, ffmpeg, fingerprint, memory_size, now, run, save_json, say, write_atomic
 from .doctor import HYPERFRAMES, hyperframes_command
 from .joins import FADE
 from .media import Media, colour_filters, count_frames, from_saved, loudness_level, moving, steady, stream_sound, tagged_colour, wav_header
@@ -96,13 +96,20 @@ def _roll_asset(name: str, path: Path, shot: Media, size: Tuple[int, int], start
     return Asset(name, digest(RECIPE, _known(path), size, start, frames, str(fps)), lambda out: conform_roll(path, shot, start, frames, fps, size, out))
 
 
-def pending(video: Video) -> List[str]:
-    """Beats whose clip would have to be rendered now, for the player's timeline."""
+def changes(video: Video) -> Dict[str, Any]:
+    """What rendering now would do: the beats it would render, and whether the finished videos would differ at all."""
+    made = video.read("render")
     try:
-        _, clips = plan(video)
+        easel, clips = plan(video)
     except Problem:
-        return []
-    return sorted({clip.beat for clip in clips if not (video.cache / clip.file).is_file()}, key=lambda name: int(name[1:]))
+        return {"beats": [], "differs": False}
+    beats = {clip.beat for clip in clips if not (video.cache / clip.file).is_file()}
+    return {"beats": [place["id"] for place in easel.placed if place["id"] in beats], "differs": not made or made.get("recipe") != _recipe(easel, clips)}
+
+
+def _recipe(easel: board.Easel, clips: Sequence[Clip]) -> str:
+    """The same recipe gives the same videos: these clips in this order, this loudness, these subtitles."""
+    return digest([clip.file for clip in clips], easel.board["style"].get("sound"), subtitles(easel))
 
 
 _seen: Dict[Tuple[str, int, int], str] = {}
@@ -214,7 +221,7 @@ def render_clips(video: Video, easel: board.Easel, clips: Sequence[Clip], progre
 
     def render(clip: Clip) -> None:
         began, folder = time.monotonic(), build / f"{clip.beat}-{clip.format}"
-        board.shared_assets(video, folder / "assets", easel.board["style"])
+        style.put_assets(video.project, folder / "assets", easel.board["style"])
         for asset in clip.assets:
             _link(footage / f"{asset.key}{Path(asset.name).suffix}", folder / "assets" / asset.name)
         (folder / "index.html").write_text(clip.page, encoding="utf-8")
@@ -357,6 +364,11 @@ def render(video: Video) -> Dict[str, Any]:
     """Build both videos from the approved cut and storyboard."""
     review.must_be_approved(video, "cut", "board")
     video.check_original()
+    with alone(video.work / "render.lock", "Another render of this video is running. Waiting for it."):
+        return _render(video)
+
+
+def _render(video: Video) -> Dict[str, Any]:
     began = time.monotonic()
     easel, clips = plan(video)
     fresh = [clip for clip in clips if not (video.cache / clip.file).is_file()]
@@ -384,7 +396,7 @@ def render(video: Video) -> Dict[str, Any]:
     before = video.read("render") or {}
     result = {
         "version": before.get("version", 0) + 1, "at": now(), "cut_version": easel.cuts["version"], "board_version": easel.board["version"], "frames": easel.timeline.frames,
-        "files": files, "subtitles": f"{video.slug}.srt", "sound": level, "took": round(time.monotonic() - began),
+        "recipe": _recipe(easel, clips), "files": files, "subtitles": f"{video.slug}.srt", "sound": level, "took": round(time.monotonic() - began),
         "beats": [{"id": place["id"], "from": place["from"], "to": place["to"], "line": place["line"], "kind": easel.beats[place["id"]]["visual"]["kind"],
                    "missing": board.missing(video, easel.visual(place["id"])), "fresh": place["id"] in beats,
                    "clips": {clip.format: clip.file for clip in clips if clip.beat == place["id"]}} for place in easel.placed],

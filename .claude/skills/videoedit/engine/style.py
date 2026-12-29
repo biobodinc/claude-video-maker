@@ -7,13 +7,19 @@ never changes another.
 from __future__ import annotations
 
 import copy
+import html
+import os
 import re
+import shutil
+import tarfile
+import tempfile
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
 
-from .core import SKILL, Problem, load_json
+from .core import SKILL, Problem, Project, load_json, now, run, save_json, write_atomic
 
 FONTS = SKILL / "scenes" / "fonts"
+GSAP = Path("dist") / "vendor" / "npm" / "gsap@3.15.0" / "dist" / "gsap.min.js"      # inside the HyperFrames package
 SAVED = SKILL.parent / "codevideostyle"
 
 DEFAULT: Dict[str, Any] = {
@@ -113,3 +119,125 @@ def css(style: Dict[str, Any]) -> Tuple[str, Dict[str, Path]]:
         names[f"{role}-weight"] = font["weight"]
         names[f"{role}-case"] = "uppercase" if font["caps"] else "none"
     return "\n".join(faces) + "\n:root{" + ";".join(f"--{key}:{value}" for key, value in names.items()) + "}", files
+
+
+def put_assets(project: Project, folder: Path, style: Dict[str, Any]) -> None:
+    """GSAP and the fonts, next to the pages that use them."""
+    from .doctor import hyperframes_folder
+    package = hyperframes_folder(project)
+    if not package:
+        raise Problem("HyperFrames is not installed.", "Run: ve.py setup")
+    folder.mkdir(parents=True, exist_ok=True)
+    for name, path in {"gsap.min.js": package / GSAP, **css(style)[1]}.items():
+        if not (folder / name).is_file():
+            shutil.copyfile(path, folder / name)
+
+
+# ---------------------------------------------------------------- more fonts
+
+def fetch_font(family: str, weight: int = 700) -> Dict[str, Any]:
+    """Get an open-licensed font from Fontsource by way of npm, and return what a style writes about it."""
+    slug = re.sub(r"[^a-z0-9]+", "-", family.lower()).strip("-")
+    names = [f"{slug}-{part}-{weight}-normal.woff2" for part in ("latin", "latin-ext")]
+    if not (FONTS / names[0]).is_file():
+        with tempfile.TemporaryDirectory(prefix="font-") as folder:
+            try:
+                run(["npm.cmd" if os.name == "nt" else "npm", "pack", f"@fontsource/{slug}", "--silent", "--pack-destination", folder], cwd=Path(folder), what="npm pack", timeout=180)
+                package = next(Path(folder).glob("*.tgz"))
+            except (Problem, StopIteration):
+                raise Problem(f"Fontsource has no font called “{family}”.", "See the names at https://fontsource.org") from None
+            with tarfile.open(package) as files:
+                inside = {Path(member.name).name: member for member in files.getmembers() if member.isfile() and ("/files/" in member.name or member.name.endswith("/LICENSE"))}
+                if names[0] not in inside:
+                    there = sorted({int(found[1]) for name in inside for found in [re.fullmatch(rf"{re.escape(slug)}-latin-(\d+)-normal\.woff2", name)] if found})
+                    raise Problem(f"{family} does not come in weight {weight}.", "It has: " + ", ".join(map(str, there)) if there else "It has no Latin letters.")
+                for name, target in [*((name, name) for name in names), ("LICENSE", f"{slug}-LICENSE.txt")]:
+                    if name in inside:
+                        write_atomic(FONTS / target, files.extractfile(inside[name]).read())          # type: ignore[union-attr]
+    return {"family": family, "weight": weight, "files": [name for name in names if (FONTS / name).is_file()]}
+
+
+# ---------------------------------------------------------------- keeping a style (the codevideostyle skill)
+
+GUIDE = """---
+name: codevideostyle
+description: The saved look for videos made in this project ({name}) with its fonts, colours, motion and captions. Use it whenever a video, title, caption, thumbnail or other on-screen graphic is made or restyled here, even if nobody mentions a style. The videoedit skill picks it up by itself for every new storyboard.
+---
+
+# codevideostyle: {name}
+
+Saved {date} from `videos/{slug}`.
+
+| | |
+|---|---|
+| Headlines | {headline} |
+| Text and captions | {text} |
+| Colours | {colours} |
+| Motion | Things enter in {enter} s and leave in {leave} s, with `{ease}`. A cut inside a shot punches in {punch}×, and held shots creep in by {push}. |
+| Captions | {captions} |
+
+## Using it
+
+- **A new video with videoedit**: nothing to do. New storyboards start from `style.json` next to this file.
+- **A video that already has a storyboard**: `python3 .claude/skills/videoedit/ve.py style use <video>`. Its storyboard then needs approving again, because every still changes.
+- **Any other graphic**: read `style.json` for the exact values and take the font files from `fonts/`.
+
+## Changing it
+
+Restyle a video through its storyboard plan (`"style": {{…}}`), look at the stills, and when the person likes it save again with
+`python3 .claude/skills/videoedit/ve.py style save <video> --said "their words"`. Videos that are already made keep their own copy of the style they were made with.
+"""
+
+
+def in_words(style: Dict[str, Any]) -> Dict[str, str]:
+    """A style in plain sentences."""
+    font = lambda role: f"{style['fonts'][role]['family']}, weight {style['fonts'][role]['weight']}" + (", capitals" if style["fonts"][role]["caps"] else "")
+    captions = style["captions"]
+    shown = " and ".join(label for key, label in (("long", "the 16:9 video"), ("short", "the 9:16 video")) if captions[key]) or "neither video, unless a beat asks for them"
+    look = {"outline": "outlined", "box": "in a box", "plain": "plain"}[captions["look"]]
+    return {
+        "headline": font("headline"), "text": font("text"), "colours": ", ".join(f"{key.replace('_', ' ')} `{value}`" for key, value in style["colours"].items()),
+        "captions": f"On {shown}: up to {captions['words']} words at a time, {look}" + (", with the word being said in the support colour" if captions["highlight"] else "") + (", capitals" if captions["caps"] else "") + ".",
+    }
+
+
+def keep(style: Dict[str, Any], slug: str, name: str = "") -> Path:
+    """Write the codevideostyle skill: the values, the fonts themselves, and a page that says when to use them."""
+    style = {**copy.deepcopy(style), **({"name": name} if name else {})}
+    check(style)
+    before = {file: font_file(file).read_bytes() for font in style["fonts"].values() for file in font["files"]}         # read first: they may come from the folder about to change
+    shutil.rmtree(SAVED / "fonts", ignore_errors=True)
+    for file, data in before.items():
+        write_atomic(SAVED / "fonts" / file, data)
+    save_json(SAVED / "style.json", style)
+    motion = {key: f"{value:g}" for key, value in style["motion"].items() if key != "ease"}
+    motion["push"] = f"{style['motion']['push']:.0%}"
+    write_atomic(SAVED / "SKILL.md", GUIDE.format(name=style["name"], date=now()[:10], slug=slug, ease=style["motion"]["ease"], **motion, **in_words(style)).encode("utf-8"))
+    return SAVED
+
+
+def card(project: Project, style: Dict[str, Any], out: Path) -> Path:
+    """One picture of a style: its type, colours and captions, to decide whether it is worth keeping."""
+    from .doctor import ask_browser
+    rules, _ = css(style)
+    words, captions = in_words(style), style["captions"]
+    folder = Path(tempfile.mkdtemp(prefix="style-", dir=out.parent))
+    try:
+        put_assets(project, folder / "assets", style)
+        ink = {"ground": "ink", "ink": "ground", "accent": "accent_ink", "accent_ink": "accent", "support": "ground"}
+        chips = "".join(f'<li style="background:{value};color:{style["colours"][ink.get(key, "ground")]}"><b>{key.replace("_", " ")}</b>{value}</li>' for key, value in style["colours"].items())
+        sample = ["say", "it", "like", "this"][: captions["words"]]
+        said = " ".join(f'<b style="color:var(--support)">{word}</b>' if captions["highlight"] and index == len(sample) - 1 else word for index, word in enumerate(sample))
+        look = {"outline": "text-shadow:0 0 6px #000,0 0 6px #000,0 0 6px #000", "box": "background:var(--ground);padding:.1em .4em", "plain": ""}[captions["look"]]
+        case = "uppercase" if captions["caps"] else "none"
+        (folder / "card.html").write_text(f"""<!doctype html><meta charset="utf-8"><title>{html.escape(style['name'])}</title><style>{rules}
+body{{margin:0;width:1200px;background:var(--ground);color:var(--ink);font:var(--text-weight) 22px/1.35 var(--text-font)}}
+h1{{margin:0;padding:56px 56px 0;font:var(--headline-weight) 150px/.92 var(--headline-font);text-transform:var(--headline-case)}} h1 em{{font-style:normal;background:var(--accent);color:var(--accent-ink);padding:0 .12em}}
+ul{{display:grid;grid-template-columns:repeat({len(style['colours'])},1fr);list-style:none;margin:44px 0 0;padding:0}} li{{padding:64px 20px 18px}} li b{{display:block}}
+section{{display:grid;grid-template-columns:1fr 1fr;gap:48px;padding:40px 56px 52px}} p{{margin:0 0 10px}} .cap{{display:grid;place-items:center;background:color-mix(in srgb,var(--ink) 34%,var(--ground));font-size:46px;text-transform:{case}}} .cap span{{{look}}}
+</style><h1>{html.escape(style['name'])}<br>keeps <em>its look</em></h1><ul>{chips}</ul><section><div><p>{html.escape(words['headline'])}</p><p>{html.escape(words['text'])}</p>
+<p>In over {style['motion']['enter']:g} s, out over {style['motion']['leave']:g} s</p></div><div class="cap"><span>{said}</span></div></section>""", encoding="utf-8")
+        ask_browser(project, {"task": "shot", "url": (folder / "card.html").as_uri(), "out": str(out), "width": 1200, "height": 300, "fullPage": True, "steps": [{"until": "document.fonts.status === 'loaded'"}]})
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+    return out

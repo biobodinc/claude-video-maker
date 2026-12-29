@@ -12,11 +12,13 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unicodedata
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from fractions import Fraction
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, BinaryIO, Dict, Iterator, List, Optional, Sequence
 
 ENGINE = Path(__file__).resolve().parent
 SKILL = ENGINE.parent
@@ -135,6 +137,36 @@ def save_json(path: Path, data: Any) -> None:
     write_atomic(path, (json.dumps(data, indent=1, ensure_ascii=False) + "\n").encode("utf-8"))
 
 
+@contextmanager
+def alone(path: Path, waiting: str = "") -> Iterator[None]:
+    """Let one process at a time past; the player and the command line may want the same work done.
+
+    The system drops the lock when a process ends, however it ends, so nothing is ever left locked.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a+b") as handle:
+        while not _lock(handle):
+            if waiting:
+                say(waiting)
+                waiting = ""
+            time.sleep(0.2)
+        yield
+
+
+def _lock(handle: BinaryIO) -> bool:
+    try:
+        if os.name == "nt":
+            import msvcrt
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return True
+    except OSError:
+        return False
+
+
 def digest(*parts: Any, size: int = 16) -> str:
     """Short content hash used for cache keys."""
     sha = hashlib.sha256()
@@ -239,8 +271,9 @@ def slugify(text: str) -> str:
 
 # ---------------------------------------------------------------- time
 
-def now() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+def now(exact: bool = False) -> str:
+    moment = datetime.now(timezone.utc)
+    return moment.strftime("%Y-%m-%dT%H:%M:%S") + (f".{moment.microsecond // 1000:03d}Z" if exact else "Z")
 
 
 def clock(seconds: float) -> str:
@@ -308,6 +341,26 @@ def run(command: Sequence[Any], *, stdin: Optional[bytes] = None, cwd: Optional[
 def ffmpeg(*args: Any, what: str = "FFmpeg", stdin: Optional[bytes] = None) -> bytes:
     no_keyboard = [] if stdin is not None else ["-nostdin"]
     return run([tool("ffmpeg"), "-hide_banner", "-v", "error", *no_keyboard, *args], stdin=stdin, what=what)
+
+
+def tree(root: Path, skip: Sequence[str] = (), deepest: int = 3) -> str:
+    """The folder as an indented list, for people. Long folders are cut short with a count."""
+    lines = [f"{root.name}/"]
+
+    def walk(folder: Path, lead: str, depth: int) -> None:
+        inside = sorted((path for path in folder.iterdir() if path.name not in skip), key=lambda path: (path.is_file(), path.name.lower()))
+        shown = inside if len(inside) <= 14 else inside[:12]
+        for index, path in enumerate(shown):
+            last = index == len(inside) - 1
+            size = path.stat().st_size if path.is_file() else 0
+            lines.append(f"{lead}{'└─' if last else '├─'} {path.name}" + ("/" if path.is_dir() else f"  {size / 1e6:.1f} MB" if size > 200_000 else ""))
+            if path.is_dir() and depth < deepest:
+                walk(path, lead + ("   " if last else "│  "), depth + 1)
+        if len(shown) < len(inside):
+            lines.append(f"{lead}└─ … and {len(inside) - len(shown)} more")
+
+    walk(root, "", 1)
+    return "\n".join(lines)
 
 
 def say(line: str = "") -> None:

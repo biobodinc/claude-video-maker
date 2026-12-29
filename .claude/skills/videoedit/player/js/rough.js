@@ -1,7 +1,7 @@
 /** The rough cut tab: ties the picture, the tape, the words and the checks to one cut. */
 import { Breath, Timeline, clipAt, cutWords, including, moveEdge, restoreWords, split, without } from "./cuts.js";
 import { Checks } from "./checks.js";
-import { Playback } from "./playback.js";
+import { Playback, piecesFrom } from "./playback.js";
 import { Tape } from "./tape.js";
 import { Transcript } from "./transcript.js";
 import { clock, el, icon, toast } from "./dom.js";
@@ -14,12 +14,12 @@ export class RoughCut {
     Object.assign(this, { desk, store, video, words: transcript.words, transcript, rate: video.rate, frames: video.frames, picked: null, listening: false });
     this.quietest = (a, b) => quietest(peaks, a, b);
     const videos = [el("video", { tabindex: "-1" }), el("video", { tabindex: "-1" })];
-    this.playback = new Playback(videos, desk.media("work/preview.mp4"), desk.media("work/player.wav"), video.rate);
+    this.playback = new Playback(videos, desk.media("work/preview.mp4"), desk.sound(), video.rate);
     this.veil = el("p.veil", { hidden: true }, "Cut from the edit");
     this.stage = el("div.stage", { style: `--shape:${video.width}/${video.height}`, onclick: () => this.toggle() }, videos, this.veil);
     this.tape = new Tape({ frames: video.frames, rate: video.rate, words: transcript.words, peaks });
     this.text = new Transcript(transcript.words, video.rate);
-    this.checks = new Checks(video.rate, desk.canListen);
+    this.checks = new Checks(video.rate, !desk.hosted);
     this.node = el("div.rough", {}, this.stage, this.text.node, this.checks.node, this.makeTransport(), this.tape.node);
     this.wire();
     this.refresh();
@@ -105,11 +105,7 @@ export class RoughCut {
 
   toggle() {
     if (this.playback.playing) return this.playback.pause();
-    const { clips } = this.store, here = this.playback.time;
-    let rest = clips.map((clip) => ({ start: clip.in / this.rate, end: clip.out / this.rate })).filter((piece) => piece.end > here + 1.5 / this.rate);
-    if (!rest.length) rest = clips.map((clip) => ({ start: clip.in / this.rate, end: clip.out / this.rate }));
-    else if (rest[0].start < here) rest[0] = { ...rest[0], start: Math.floor(here * this.rate + 1e-3) / this.rate };
-    this.start(rest);
+    this.start(piecesFrom(this.store.clips, this.rate, this.playback.time));
   }
 
   start(pieces, options) {
@@ -225,7 +221,7 @@ export class RoughCut {
   }
 
   approve(undo) {
-    this.store.approve(undo).then(() => toast(undo ? "Approval taken back." : "Approved. The storyboard is next."), (error) => toast(error.message));
+    this.store.approve(undo).then(() => toast(undo ? "Approval taken back." : `Rough cut approved. ${this.desk.after}`), (error) => toast(error.message));
   }
 
   // ---------------------------------------------------------------- keys
@@ -245,6 +241,11 @@ export class RoughCut {
 
   hide() {
     this.playback.pause();
+  }
+
+  update({ jobs }) {
+    this.listening = ["waiting", "running"].includes(jobs?.listen?.state);
+    this.showChecks();
   }
 }
 

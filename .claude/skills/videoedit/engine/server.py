@@ -8,6 +8,7 @@ import json
 import mimetypes
 import re
 import threading
+import time
 import traceback
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
@@ -16,12 +17,13 @@ from pathlib import Path
 from typing import Any, Callable, Dict, Optional, Tuple
 from urllib.parse import unquote, urlparse
 
-from . import review, rough
-from .core import SKILL, Problem, Project, Video, say
+from . import board, render, review, rough
+from .core import SKILL, Problem, Project, Video, load_json, say
 
 HOST, PORT = "127.0.0.1", 4747
 PLAYER = SKILL / "player"
 SHARED = {"work", "cache", "out"}              # the only folders of a video the player may read
+FORGOTTEN = 120                                # seconds after which a render that says nothing has stopped
 LARGEST_BODY = 8 << 20
 TYPES = {".js": "text/javascript", ".css": "text/css", ".html": "text/html", ".json": "application/json", ".woff2": "font/woff2",
          ".mp4": "video/mp4", ".wav": "audio/wav", ".png": "image/png", ".jpg": "image/jpeg", ".webp": "image/webp"}
@@ -64,6 +66,7 @@ class Desk:
 
     def __init__(self, project: Project) -> None:
         self.project, self.jobs, self.listeners = project, Jobs(), {}
+        self.drawn_for: Dict[str, Any] = {}               # what the last drawing job of each video was started for
 
     def videos(self) -> Any:
         found = []
@@ -76,8 +79,18 @@ class Desk:
 
     def stamp(self, video: Video) -> Any:
         """Cheap to ask often: when each file last changed, and what is running."""
-        files = {name: video.doc(name).stat().st_mtime_ns for name in Video.DOCS if video.doc(name).is_file()}
-        return {"files": files, "jobs": self.jobs.of(video.slug)}
+        self.freshen(video)
+        paths = {**{name: video.doc(name) for name in Video.DOCS}, "drawn": video.work / "board.json"}
+        progress = load_json(video.work / "progress.json")
+        return {"files": {name: path.stat().st_mtime_ns for name, path in paths.items() if path.is_file()}, "jobs": self.jobs.of(video.slug),
+                "progress": progress if progress and time.time() - progress["at"] < FORGOTTEN else None}
+
+    def freshen(self, video: Video) -> None:
+        """Draw the stills again whenever the cut, the storyboard or its footage is newer than they are."""
+        wanted = board.wanted(video)
+        if wanted and board.drawn(video).get("from") != wanted and self.drawn_for.get(video.slug) != wanted:
+            self.drawn_for[video.slug] = wanted           # asked once: a drawing that fails is not tried again until something changes
+            self.jobs.start(video.slug, "board", lambda: board.draw(video))
 
     def state(self, video: Video) -> Any:
         meta = video.meta
@@ -85,7 +98,8 @@ class Desk:
             "video": {"slug": video.slug, "title": meta["title"], "rate": float(video.fps), "frames": meta["frames"], "source": Path(meta["source"]["path"]).name,
                       "width": meta["source"]["width"], "height": meta["source"]["height"], "reference": Path(meta["reference"]).name},
             "transcript": video.read("transcript"), "cuts": video.read("cuts"), "joins": video.read("joins"),
-            "board": video.read("storyboard"), "notes": review.read_notes(video), "render": video.read("render"), **self.stamp(video),
+            "board": video.read("storyboard"), "drawn": board.drawn(video), "notes": review.read_notes(video), "render": video.read("render"),
+            "changes": render.changes(video) if video.read("render") else None, "reference_pace": (load_json(video.work / "reference.json") or {}).get("pace"), **self.stamp(video),
         }
 
     def listen(self, video: Video) -> None:
@@ -101,14 +115,20 @@ class Desk:
     def change(self, method: str, video: Video, parts: Tuple[str, ...], body: Dict[str, Any]) -> Any:
         action = (method, *parts[:1])
         if action == ("PUT", "cuts"):
-            return review.save_cut(video, body)
+            saved = review.save_cut(video, body)
+            self.freshen(video)
+            return saved
         if action == ("POST", "listen"):
             self.listen(video)
+            return self.stamp(video)
+        if action == ("POST", "render"):
+            review.must_be_approved(video, "cut", "board")
+            self.jobs.start(video.slug, "render", lambda: render.render(video))
             return self.stamp(video)
         if action == ("POST", "approve"):
             return review.approve(video, body["stage"], body.get("version"), undo=bool(body.get("undo")))
         if action == ("POST", "notes"):
-            return review.add_note(video, body["stage"], body["text"], body.get("at", 0), body.get("beat", ""))
+            return review.add_note(video, body["stage"], body["text"], body.get("at", 0), body.get("beat", ""), body.get("into", 0))
         if action == ("PATCH", "notes"):
             return review.change_note(video, parts[1], text=body.get("text"), state=body.get("state"))
         if action == ("DELETE", "notes"):
@@ -165,6 +185,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"state": self.desk.state, "stamp": self.desk.stamp}[parts[2]](video))
         if parts[:1] == ("media",) and len(parts) >= 4 and parts[2] in SHARED:
             return self._file(Video.open(self.desk.project, parts[1]).dir / parts[2], "/".join(parts[3:]))
+        if parts == ("pack.json",):                       # the page asks for this first, to find out whether it is a hosted copy
+            return self._json({})
         if not parts or (len(parts) == 1 and "." not in parts[0]):       # a video's page; anything with a dot is a file we do not have
             return self._file(PLAYER, "index.html")
         raise LookupError(self.path)
@@ -264,6 +286,8 @@ def start(project: Project, port: int = PORT) -> Tuple[ThreadingHTTPServer, int]
 
 def serve(project: Project, video: Optional[Video], port: int, open_browser: bool) -> None:
     import webbrowser
+    for one in [video] if video else [Video(project, path.parent.name) for path in project.videos.glob("*/video.json")]:
+        rough.make_ready(one)
     page = f"/{video.slug}" if video else "/"
     if running(project, port):
         say(f"The player is already open: http://{HOST}:{port}{page}")
