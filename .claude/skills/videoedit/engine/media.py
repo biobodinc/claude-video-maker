@@ -16,6 +16,7 @@ from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 import numpy as np
 
+from . import hdr
 from .core import AUDIO_RATE, IMAGE_TYPES, Problem, ffmpeg, run, tool
 
 LISTEN_RATE = 16000
@@ -23,7 +24,6 @@ PLAYER_RATE = 24000
 PEAK_STEP = 0.01
 USUAL_RATES = [Fraction(24000, 1001), Fraction(24), Fraction(25), Fraction(30000, 1001), Fraction(30),
                Fraction(50), Fraction(60000, 1001), Fraction(60)]
-HDR_TRANSFERS = {"smpte2084", "arib-std-b67"}
 
 
 @dataclass
@@ -33,7 +33,7 @@ class Media:
     height: int
     fps: Fraction
     variable: bool
-    hdr: bool
+    hdr: str                               # "hlg" or "pq" when it is, else ""
     video: str
     audio: str
 
@@ -67,7 +67,7 @@ def probe(path: Path) -> Media:
     variable = bool(average and nominal) and abs(float(average / nominal) - 1) > 0.005
     lengths = [raw.get("format", {}).get("duration"), picture.get("duration"), sound.get("duration")]
     duration = next((float(value) for value in lengths if value not in (None, "N/A")), 0.0)
-    return Media(duration, width, height, average, variable, picture.get("color_transfer") in HDR_TRANSFERS,
+    return Media(duration, width, height, average, variable, hdr.KINDS.get(picture.get("color_transfer"), ""),
                  picture.get("codec_name", ""), sound.get("codec_name", ""))
 
 
@@ -81,24 +81,42 @@ def edit_rate(rate: Fraction) -> Fraction:
     return nearest / 2 if nearest > 31 else nearest
 
 
-def _has_filter(name: str) -> bool:
-    listing = run([tool("ffmpeg"), "-hide_banner", "-filters"]).decode("utf-8", "replace")
-    return any(line.split()[1:2] == [name] for line in listing.splitlines())
-
-
-def colour_filters(media: Media) -> List[str]:
-    """HDR phone footage looks grey and flat unless it is mapped to normal range first."""
-    if not media.hdr or not _has_filter("zscale"):
-        return []
-    return ["zscale=t=linear:npl=100", "format=gbrpf32le", "zscale=p=bt709", "tonemap=hable:desat=0",
-            "zscale=t=bt709:m=bt709:r=tv", "format=yuv420p"]
-
-
 def tagged_colour(path: Path, media: Media) -> str:
-    """Which YUV matrix a file was saved with. Untagged HD is BT.709 and untagged SD is BT.601, as every player assumes."""
+    """Which YUV matrix a file was saved with. HDR is BT.2020. Untagged HD is BT.709 and untagged SD is BT.601, as every player assumes."""
     said = run([tool("ffprobe"), "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=color_space", "-of", "csv=p=0", path]).decode().strip().strip(",")
     known = {"bt709": "bt709", "smpte170m": "bt601", "bt470bg": "bt601", "bt2020nc": "bt2020", "bt2020c": "bt2020"}
-    return known.get(said) or ("bt709" if min(media.width, media.height) >= 720 else "bt601")
+    return known.get(said) or ("bt2020" if media.hdr else "bt709" if min(media.width, media.height) >= 720 else "bt601")
+
+
+# What footage is turned into: the conversion, then the format it is handed on in. A JPEG is read as BT.601 in the full range, whatever it
+# was made from. Video says what it is on its frames, because FFmpeg 9 ignores part of that as an output option.
+SHOWN_AS = {
+    "video": (":out_color_matrix=bt709:out_range=tv", ["format=yuv420p", "setparams=colorspace=bt709:color_primaries=bt709:color_trc=bt709:range=tv"]),
+    "jpeg": (":out_color_matrix=bt601:out_range=pc", ["format=yuvj420p"]),
+    "rgb": ("", ["format=rgb24"]),
+}
+
+
+def normal_range(media: Media) -> List[str]:
+    """HDR footage looks grey and flat until it is brought to the normal range. Nothing for any other footage."""
+    return ["format=gbrp16le", f"lut3d=file={hdr.in_a_filter(hdr.table(media.hdr))}:interp=tetrahedral"] if media.hdr else []
+
+
+def resized(path: Path, media: Media, size: str, into: str = "video", method: str = "bicubic") -> List[str]:
+    """Footage at another size, in the colours that were filmed. Cameras use several kinds of YUV; taking one for another shifts every colour.
+
+    Size and colour change in one step with exact rounding, so no more is lost than has to be. `size` is what FFmpeg's scale takes.
+    """
+    convert, form = SHOWN_AS[into]
+    exact, said = f"flags={method}+accurate_rnd+full_chroma_int", tagged_colour(path, media)
+    if media.hdr:
+        return [f"scale={size}:{exact}:in_color_matrix={said}", *normal_range(media), f"scale=iw:ih:{exact}{convert}", *form, "setsar=1"]
+    return [f"scale={size}:{exact}:in_color_matrix={said}{convert}", *form, "setsar=1"]
+
+
+def within(width: int, height: int) -> str:
+    """The largest size of the same shape that fits, for `resized`."""
+    return f"w={width}:h={height}:force_original_aspect_ratio=decrease:force_divisible_by=2"
 
 
 def moving(path: Path, media: Media) -> bool:
@@ -113,8 +131,7 @@ def steady(fps: Fraction) -> str:
 
 def make_proxy(source: Path, out: Path, media: Media, fps: Fraction, box: int = 960) -> int:
     """A small copy that seeks instantly. Returns its frame count."""
-    chain = [steady(fps), f"scale=w={box}:h={box}:force_original_aspect_ratio=decrease:force_divisible_by=2",
-             *colour_filters(media), "format=yuv420p", "setsar=1"]
+    chain = [steady(fps), *resized(source, media, within(box, box))]
     key_every, unfinished = max(1, round(float(fps) / 2)), out.with_name(f"{out.stem}.part{out.suffix}")
     ffmpeg("-y", "-i", source, "-map", "0:v:0", "-an", "-sn", "-dn", "-vf", ",".join(chain), "-c:v", "libx264", "-preset", "veryfast",
            "-crf", "24", "-g", key_every, "-keyint_min", key_every, "-sc_threshold", "0", "-bf", "0", "-movflags", "+faststart",
@@ -186,17 +203,14 @@ def peaks(sound: np.ndarray, rate: int) -> np.ndarray:
     return np.clip(np.round(top * 255), 0, 255).astype(np.uint8)
 
 
-def still(source: Path, seconds: float, out: Path, box: Optional[Tuple[int, int]] = None, media: Optional[Media] = None) -> Path:
-    """One frame as a JPEG or PNG. `box` is the most width and height it may have."""
+def still(source: Path, seconds: float, out: Path, box: Tuple[int, int], media: Media) -> Path:
+    """One frame of footage as a JPEG, or a picture as a PNG. `box` is the most width and height it may have."""
     out.parent.mkdir(parents=True, exist_ok=True)
-    chain = colour_filters(media) if media else []
-    if box:
-        chain.append(f"scale=w={box[0]}:h={box[1]}:force_original_aspect_ratio=decrease:force_divisible_by=2")
-    filters = ["-vf", ",".join(chain)] if chain else []
-    if source.suffix.lower() in IMAGE_TYPES:
-        ffmpeg("-y", "-i", source, *filters, "-frames:v", "1", "-q:v", "3", out, what="Reading a picture")
+    if not moving(source, media):
+        ffmpeg("-y", "-i", source, "-vf", ",".join([*normal_range(media), f"scale={within(*box)}"]), "-frames:v", "1", out, what="Reading a picture")
         return out
-    ffmpeg("-y", "-ss", f"{max(0.0, seconds):.6f}", "-i", source, *filters, "-frames:v", "1", "-q:v", "3", out, what="Grabbing a frame")
+    ffmpeg("-y", "-ss", f"{max(0.0, seconds):.6f}", "-i", source, "-vf", ",".join(resized(source, media, within(*box), "jpeg")),
+           "-frames:v", "1", "-q:v", "3", out, what="Grabbing a frame")
     if not out.is_file():
         raise Problem(f"No frame at {seconds:.2f} s in {source.name}.")
     return out
@@ -208,4 +222,4 @@ def as_saved(media: Media) -> Dict[str, Any]:
 
 
 def from_saved(data: Dict[str, Any]) -> Media:
-    return Media(data["duration"], data["width"], data["height"], Fraction(data["fps"]), data["uneven_frames"], data["hdr"], data["video"], data["audio"])
+    return Media(data["duration"], data["width"], data["height"], Fraction(data["fps"]), data["uneven_frames"], data["hdr"] or "", data["video"], data["audio"])

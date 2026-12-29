@@ -26,9 +26,9 @@ from . import board, cutlist, review, scenes, style, sync
 from .core import AUDIO_RATE, FORMATS, Problem, Video, alone, clock, digest, ffmpeg, fingerprint, memory_size, now, run, save_json, say, write_atomic
 from .doctor import HYPERFRAMES, hyperframes_command
 from .joins import FADE
-from .media import Media, colour_filters, count_frames, from_saved, loudness_level, moving, steady, stream_sound, tagged_colour, wav_header
+from .media import Media, count_frames, from_saved, loudness_level, moving, normal_range, resized, steady, stream_sound, wav_header
 
-RECIPE = 1                                 # raise when conforming or rendering changes in a way the keys cannot see
+RECIPE = 2                                 # raise when conforming or rendering changes in a way the keys cannot see
 QUALITY = "looks"                          # HyperFrames' own name for a visually lossless render
 MOST_AT_ONCE = 6                           # clips rendered side by side, however large the machine
 PREROLL = 0.5                              # seconds decoded before the first wanted frame
@@ -92,7 +92,7 @@ def plan(video: Video, easel: Optional[board.Easel] = None) -> Tuple[board.Easel
 
 def _roll_asset(name: str, path: Path, shot: Media, size: Tuple[int, int], start: float, frames: int, fps: Fraction) -> Asset:
     if name.endswith(".png"):
-        return Asset(name, digest(RECIPE, _known(path), size), lambda out: conform_image(path, size, out))
+        return Asset(name, digest(RECIPE, _known(path), size), lambda out: conform_image(path, shot, size, out))
     return Asset(name, digest(RECIPE, _known(path), size, start, frames, str(fps)), lambda out: conform_roll(path, shot, start, frames, fps, size, out))
 
 
@@ -134,26 +134,21 @@ def _shown_size(footage: scenes.Footage, name: str, spare: float = 1.2) -> Tuple
 
 # ---------------------------------------------------------------- footage, frame for frame
 
-def _picture(media: Media, path: Path, size: Tuple[int, int]) -> str:
-    colour = colour_filters(media) or [f"scale=in_color_matrix={tagged_colour(path, media)}:out_color_matrix=bt709:out_range=tv"]
-    return ",".join([f"scale={size[0]}:{size[1]}:flags=bicubic", *colour, "format=yuv420p", "setsar=1"])
-
-
 def _encode(fps: Fraction, out: Path) -> List[Any]:
     """Light to decode, with a key frame every half second, as HyperFrames wants its footage."""
-    return ["-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "14", "-g", max(1, round(float(fps) / 2)), "-bf", "0", "-r", str(fps),
-            "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv", "-map_metadata", "-1", out]
+    return ["-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "14", "-g", max(1, round(float(fps) / 2)), "-bf", "0", "-r", str(fps), "-map_metadata", "-1", out]
 
 
 def conform_take(video: Video, media: Media, pieces: Sequence[Tuple[int, int]], size: Tuple[int, int], out: Path) -> None:
     """The recording's own frames for one beat, in order, and nothing else."""
     fps, inputs, chains = video.fps, [], []
+    picture = ",".join(resized(video.source, media, f"{size[0]}:{size[1]}"))
     for index, (first, last) in enumerate(pieces):
         begin = max(0, first - math.ceil(fps * Fraction(PREROLL)))
         # Seeking a quarter of a frame early puts every wanted frame safely inside its own slot.
         inputs += ["-ss", f"{float((begin - Fraction(1, 4)) / fps):.6f}"] if begin else []
         inputs += ["-t", f"{float((last - begin + 2) / fps):.6f}", "-i", video.source]
-        chains.append(f"[{index}:v:0]{steady(fps)},tpad=stop_mode=clone:stop=4,trim=start_frame={first - begin}:end_frame={last - begin},setpts=PTS-STARTPTS,{_picture(media, video.source, size)}[p{index}]")
+        chains.append(f"[{index}:v:0]{steady(fps)},tpad=stop_mode=clone:stop=4,trim=start_frame={first - begin}:end_frame={last - begin},setpts=PTS-STARTPTS,{picture}[p{index}]")
     chains.append("".join(f"[p{index}]" for index in range(len(pieces))) + f"concat=n={len(pieces)}:v=1:a=0[v]")
     ffmpeg("-y", *inputs, "-filter_complex", ";".join(chains), "-map", "[v]", *_encode(fps, out), what="Cutting the recording for a beat")
     _exactly(out, sum(last - first for first, last in pieces))
@@ -162,12 +157,13 @@ def conform_take(video: Video, media: Media, pieces: Sequence[Tuple[int, int]], 
 def conform_roll(path: Path, media: Media, start: float, frames: int, fps: Fraction, size: Tuple[int, int], out: Path) -> None:
     """B-roll at the edit's frame rate. It holds on its last frame when it is too short."""
     seek = ["-ss", f"{start:.6f}"] if start else []
-    ffmpeg("-y", *seek, "-i", path, "-vf", f"{steady(fps)},tpad=stop_mode=clone:stop=-1,trim=end_frame={frames},{_picture(media, path, size)}", "-map", "0:v:0", *_encode(fps, out), what=f"Preparing {path.name}")
+    picture = ",".join(resized(path, media, f"{size[0]}:{size[1]}"))
+    ffmpeg("-y", *seek, "-i", path, "-vf", f"{steady(fps)},tpad=stop_mode=clone:stop=-1,trim=end_frame={frames},{picture}", "-map", "0:v:0", *_encode(fps, out), what=f"Preparing {path.name}")
     _exactly(out, frames)
 
 
-def conform_image(path: Path, size: Tuple[int, int], out: Path) -> None:
-    ffmpeg("-y", "-i", path, "-vf", f"scale={size[0]}:{size[1]}:flags=lanczos", "-frames:v", "1", out, what=f"Preparing {path.name}")
+def conform_image(path: Path, media: Media, size: Tuple[int, int], out: Path) -> None:
+    ffmpeg("-y", "-i", path, "-vf", ",".join([*normal_range(media), f"scale={size[0]}:{size[1]}:flags=lanczos"]), "-frames:v", "1", out, what=f"Preparing {path.name}")
 
 
 def _exactly(path: Path, frames: int) -> None:

@@ -16,7 +16,7 @@ import numpy as np
 
 from .core import VIDEO_TYPES, Problem, Video, clock, now, save_json, say, tool
 from .doctor import ask_browser
-from .media import Media, probe, read_sound, still
+from .media import Media, probe, read_sound, resized, still
 
 WIDE, HIGH = 48, 27                        # frames are compared this small
 STEP = 9.0                                 # grey levels a hard cut changes the picture by, at the very least
@@ -32,7 +32,7 @@ def study(video: Video, path: Path, listener: Any = None) -> Dict[str, Any]:
     if not media.width:
         raise Problem(f"{path.name} has no picture.", "Put a video in references/.")
     rate = min(30.0, float(media.fps))
-    changes, motion, colours = _watch(path, rate)
+    changes, motion, colours = _watch(path, media, rate)
     marks = [0.0, *(round(change / rate, 3) for change in changes), round(media.duration, 3)]
     shots = [[a, b] for a, b in zip(marks, marks[1:]) if b - a > 0.02]
     lengths = np.array([b - a for a, b in shots])
@@ -47,22 +47,26 @@ def study(video: Video, path: Path, listener: Any = None) -> Dict[str, Any]:
     return result
 
 
-def _frames(path: Path, rate: float, block: int = 600) -> Iterator[np.ndarray]:
-    command = [tool("ffmpeg"), "-hide_banner", "-v", "error", "-nostdin", "-i", str(path), "-map", "0:v:0", "-vf", f"fps={rate:.5f},scale={WIDE}:{HIGH}:flags=area,format=rgb24", "-f", "rawvideo", "-"]
-    size = WIDE * HIGH * 3
+def _frames(path: Path, media: Media, rate: float, block: int = 600) -> Iterator[np.ndarray]:
+    small = ",".join([f"fps={rate:.5f}", *resized(path, media, f"{WIDE}:{HIGH}", "rgb", "area")])
+    command = [tool("ffmpeg"), "-hide_banner", "-v", "error", "-nostdin", "-i", str(path), "-map", "0:v:0", "-vf", small, "-f", "rawvideo", "-"]
+    size, seen = WIDE * HIGH * 3, False
     with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as feed:
         while True:
             data = feed.stdout.read(size * block)                                 # type: ignore[union-attr]
             if len(data) >= size:
+                seen = True
                 yield np.frombuffer(data[: len(data) // size * size], np.uint8).reshape(-1, HIGH, WIDE, 3)
             if len(data) < size * block:
-                return
+                break
+    if not seen:
+        raise Problem(f"FFmpeg can't read the picture of {path.name}.", "Save it again as an MP4, or use another reference.")
 
 
-def _watch(path: Path, rate: float) -> Tuple[List[int], np.ndarray, List[List[Any]]]:
+def _watch(path: Path, media: Media, rate: float) -> Tuple[List[int], np.ndarray, List[List[Any]]]:
     """Frames where a new shot starts, how much the picture moves between them, and its main colours."""
     steps, samples, last = [], [], None
-    for frames in _frames(path, rate):
+    for frames in _frames(path, media, rate):
         grown = frames.astype(np.float32) if last is None else np.concatenate([last, frames]).astype(np.float32)
         steps.append(np.abs(np.diff(grown, axis=0)).mean(axis=(1, 2, 3)))
         samples.append(frames[:: max(1, round(rate))])

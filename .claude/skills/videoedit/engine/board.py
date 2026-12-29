@@ -21,6 +21,7 @@ from .takes import ends_sentence
 LEAD = 0.12                                                   # seconds a beat starts before its opening word
 EARLY = 0.002                                                 # a reframing lands this much before its frame, so rounding can never make it a frame late
 STILL_SCALE = 0.5
+GRAB = 2                                                      # raise when frames are taken from footage in another way: every still is then drawn again
 USUAL_FACE = 0.4                                              # height of a talking head, as a share of the picture
 IDEAL, SHORT, TINY, LONGEST = 5.0, 1.8, 1.1, 8.0              # seconds, for the suggested split
 
@@ -380,11 +381,11 @@ def _draw(video: Video) -> Dict[str, Any]:
             frame = easel.timeline.to_source(place["from"] + int(scene.settled * float(video.fps)))
             entry["moves"][name] = scene.moves
             entry["advice"] += [line for line in scene.advice if line not in entry["advice"]]
-            files = {"take.jpg": f"take-{frame}.jpg"}
+            files = {"take.jpg": f"take-{frame}-{GRAB}.jpg"}
             grabs[pages / "assets" / files["take.jpg"]] = (video.source, max(0.0, (frame - 0.5) / float(video.fps)), from_saved(easel.meta["source"]))
             if path:
                 moment = min(float(visual.get("start", 0)) + scene.settled, max(0.0, easel.media(path).duration - 0.1)) if shot.endswith("jpg") else 0.0
-                files[shot] = f"media-{digest(fingerprint(path), round(moment, 2))}{Path(shot).suffix}"
+                files[shot] = f"media-{digest(GRAB, fingerprint(path), round(moment, 2))}{Path(shot).suffix}"
                 grabs[pages / "assets" / files[shot]] = (path, moment, easel.media(path))
             page = scene.html
             for plain, exact in files.items():

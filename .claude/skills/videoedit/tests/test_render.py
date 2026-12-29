@@ -12,8 +12,10 @@ import unittest
 from fractions import Fraction
 from pathlib import Path
 
+import numpy as np
+
 import fixture
-from engine import board, render, review, rough, sync
+from engine import board, hdr, media, reference, render, review, rough, sync
 from engine.core import FORMATS, Problem, Video
 
 TOOLS = fixture.SKILL.parents[2] / ".tools"
@@ -37,6 +39,79 @@ def build(root, fps="30", clips=CLIPS, late=0.0):
     words = rough.timeline_of(video).words(video.read("transcript")["words"])
     board.save_plan(video, {"face": [0.5, 0.4, 0.3], "beats": [{"at": words[at]["id"], "visual": dict(PLAIN)} for at in (0, 4, 9)]})
     return video
+
+
+class Colours(unittest.TestCase):
+    """Cameras save colour in several ways, and not all of them say which. Whatever we make from footage has to show what was filmed."""
+    FILMED = np.array([(204, 89, 60), (45, 92, 97), (214, 186, 158), (240, 240, 240), (90, 160, 60)], np.uint8)
+    HD, SD, FPS = (1920, 1080), (640, 480), Fraction(30)
+    KINDS = {"HD": (HD, "bt709", "tv", True), "HD without a label": (HD, "bt709", "tv", False), "HD, full range": (HD, "bt709", "pc", True),
+             "SD": (SD, "bt601", "tv", True), "SD without a label": (SD, "bt601", "tv", False), "HDR from an iPhone": (HD, "hlg"), "HDR10": (HD, "pq")}
+
+    def film(self, path, size, matrix, spread="tv", label=True):
+        """Half a second of five stripes."""
+        width, height = size
+        stripes = np.repeat(np.arange(len(self.FILMED)), width // len(self.FILMED))
+        if matrix in ("hlg", "pq"):
+            planes = [np.tile(plane[stripes][::step], (height // step, 1)) for plane, step in zip(self.in_hdr(matrix).T, (1, 2, 2))]
+            picture, form = b"".join(plane.astype("<u2").tobytes() for plane in planes), "yuv420p10le"
+            look, tags = [], (9, {"hlg": 18, "pq": 16}[matrix], 9)
+        else:
+            picture, form = np.tile(self.FILMED[stripes], (height, 1, 1)).tobytes(), "rgb24"
+            look, tags = ["-vf", f"scale=out_color_matrix={matrix}:out_range={spread},format=yuv420p"], ({"bt709": 1, "bt601": 6}[matrix] if label else 2,) * 3    # 2 is "not said"
+        labels = "h264_metadata=colour_primaries={}:transfer_characteristics={}:matrix_coefficients={}".format(*tags) + f":video_full_range_flag={int(spread == 'pc')}"
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", form, "-s", f"{width}x{height}", "-r", "30", "-i", "-", *look,
+                        "-c:v", "libx264", "-preset", "veryfast", "-crf", "8", "-bsf:v", labels, str(path)], input=picture * 15, check=True)
+
+    def in_hdr(self, kind):
+        """The stripes as an HDR camera saves them, with white at 203 nits: 10-bit Y, Cb and Cr."""
+        to_bt2020 = np.linalg.inv(np.array([[1.6605, -0.5876, -0.0728], [-0.1246, 1.1329, -0.0083], [-0.0182, -0.1006, 1.1187]]))
+        luma, nits = np.array([0.2627, 0.6780, 0.0593]), 203 * (self.FILMED / 255.0) ** 2.4 @ to_bt2020.T
+        if kind == "hlg":
+            scene = nits / 1000 * ((nits / 1000) @ luma)[:, None] ** (1 / 1.2 - 1)
+            signal = np.where(scene <= 1 / 12, np.sqrt(3 * scene), 0.17883277 * np.log(np.maximum(12 * scene - 0.28466892, 1e-9)) + 0.55991073)
+        else:
+            power = (nits / 10000) ** 0.1593017578125
+            signal = ((0.8359375 + 18.8515625 * power) / (1 + 18.6875 * power)) ** 78.84375
+        grey = signal @ luma
+        return np.stack([64 + 876 * grey, 512 + 896 * (signal[:, 2] - grey) / 1.8814, 512 + 896 * (signal[:, 0] - grey) / 1.4746], axis=1).round()
+
+    def off(self, picture):
+        """How far each stripe is from what was filmed, of 255."""
+        middles = (np.arange(len(self.FILMED)) + 0.5) * picture.shape[1] / len(self.FILMED)
+        return np.array([np.abs(picture[:, int(x) - 1: int(x) + 2].reshape(-1, 3).mean(0) - want).max() for x, want in zip(middles, self.FILMED.astype(float))])
+
+    def shown(self, path):
+        """A frame as any player shows it: a JPEG is always BT.601 in the full range, and our own video has to say that it is BT.709."""
+        coding = "in_color_matrix=bt601:in_range=pc"
+        if path.suffix == ".mp4":
+            says = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=color_range,color_space,color_transfer,color_primaries", "-of", "csv=p=0", str(path)], check=True, stdout=subprocess.PIPE).stdout.decode().strip()
+            self.assertEqual(says, "tv,bt709,bt709,bt709", path.name)
+            coding = "in_color_matrix=bt709:in_range=tv"
+        raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-frames:v", "1", "-vf", f"scale=320:180:flags=area+accurate_rnd+full_chroma_int:{coding},format=rgb24", "-f", "rawvideo", "-"], check=True, stdout=subprocess.PIPE).stdout
+        return np.frombuffer(raw, np.uint8).reshape(180, 320, 3).astype(float)
+
+    def test_they_stay_as_filmed(self):
+        with tempfile.TemporaryDirectory(prefix="videoedit-") as folder:
+            clip, still, preview, roll = (Path(folder) / name for name in ("clip.mp4", "still.jpg", "preview.mp4", "roll.mp4"))
+            for kind, how in self.KINDS.items():
+                self.film(clip, *how)
+                about = media.probe(clip)
+                media.still(clip, 0.2, still, (1920, 1920), about)
+                media.make_proxy(clip, preview, about, self.FPS)
+                render.conform_roll(clip, about, 0.0, 10, self.FPS, how[0], roll)
+                pictures = {"a still": self.shown(still), "the preview": self.shown(preview), "the render": self.shown(roll), "a reference": next(reference._frames(clip, about, 10.0))[0].astype(float)}
+                allowed = [6, 6, 9, 20, 6] if about.hdr else [6] * 5                                         # HDR keeps room for highlights, so bright stripes come out a little darker
+                for where, picture in pictures.items():
+                    with self.subTest(footage=kind, where=where):
+                        self.assertTrue((self.off(picture) <= allowed).all(), self.off(picture).round(1))
+
+    def test_a_path_survives_ffmpegs_quoting(self):
+        with tempfile.TemporaryDirectory(prefix="videoedit-") as folder:
+            odd = Path(folder) / "it's [my], own; 100% \\ folder"
+            odd.mkdir()
+            shutil.copy(hdr.table("hlg"), odd / "a:b.cube")
+            subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=s=32x32:d=0.1", "-vf", f"format=gbrp,lut3d=file={hdr.in_a_filter(odd / 'a:b.cube')}", "-f", "null", "-"], check=True)
 
 
 @unittest.skipUnless((TOOLS / "node_modules" / "hyperframes").is_dir(), "HyperFrames is not installed")

@@ -73,7 +73,7 @@ It takes about three to four times the length of the video on a laptop with four
 | "came out with … frames instead of" | Render again. If it happens again at the same beat, the recording is damaged at that point. |
 | A place is out of step | `ve.py render` again. If it stays, look at the time it names in the finished video, and don't hand it over as done. |
 | No space left | `cache/` and `work/` in `videos/<name>/` can be deleted; they are made again. Never delete anything in `raw/`, `references/` or `B-roll/` to make room. |
-| The colours of phone footage look flat | HDR is converted to normal range when FFmpeg was built with zscale. Most builds have it. |
+| Phone footage has softer highlights than on the phone | It was filmed in HDR and is brought to the normal range, which no normal video can do without. Everything up to half brightness stays as filmed; lights and skies are pressed together above that. To avoid it, turn HDR video off in the phone's camera settings. |
 
 ## The player
 

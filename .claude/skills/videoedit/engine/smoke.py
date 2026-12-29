@@ -15,7 +15,7 @@ import numpy as np
 from . import scenes, style
 from .core import AUDIO_RATE, FORMATS, VIDEO_TYPES, Problem, Project, clock, ffmpeg, fingerprint, frame_at, load_json, now, run, save_json, say
 from .doctor import DEFAULT_MODEL, ask_browser, hyperframes_command, model_folder
-from .media import LISTEN_RATE, Media, colour_filters, count_frames, edit_rate, probe, read_sound, steady
+from .media import LISTEN_RATE, Media, count_frames, edit_rate, probe, read_sound, resized, steady, within
 
 FOLDER = "smoke-test"
 TITLE = "It *works*"
@@ -78,8 +78,8 @@ class Smoke:
         a, b = frame_at(start, self.fps), max(frame_at(start, self.fps) + round(2 * self.fps), frame_at(end, self.fps))
         b = min(b, int(self.media.duration * self.fps))
         self.span, out = (a, b), self.folder / "trimmed.mp4"
-        look = ",".join([steady(self.fps), f"trim=start_frame={a}:end_frame={b}", "setpts=PTS-STARTPTS", "scale=1920:1080:force_original_aspect_ratio=decrease:force_divisible_by=2",
-                         *colour_filters(self.media), "format=yuv420p", "setsar=1"])
+        look = ",".join([steady(self.fps), f"trim=start_frame={a}:end_frame={b}", "setpts=PTS-STARTPTS",
+                         *resized(self.clip, self.media, within(1920, 1080))])
         sample = lambda frame: round(frame * AUDIO_RATE / self.fps)
         ffmpeg("-y", "-i", self.clip, "-filter_complex", f"[0:v:0]{look}[v];[0:a:0]aresample={AUDIO_RATE}:async=1000:first_pts=0,atrim=start_sample={sample(a)}:end_sample={sample(b)},asetpts=PTS-STARTPTS[a]",
                "-map", "[v]", "-map", "[a]", "-r", str(self.fps), "-c:v", "libx264", "-preset", "veryfast", "-crf", "16", "-g", max(1, round(float(self.fps) / 2)), "-c:a", "aac", "-b:a", "192k",
