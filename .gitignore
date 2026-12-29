@@ -1,0 +1,21 @@
+# Your media stays on your computer: it is large, and it is yours.
+/raw/*
+/references/*
+/B-roll/*
+!/raw/.gitkeep
+!/references/.gitkeep
+!/B-roll/.gitkeep
+!/raw/demo-recording.mp4
+!/raw/test-clip.mp4
+
+# Tools (ve.py setup puts them back)
+/.tools/
+
+# Things the engine can rebuild
+/videos/*/work/
+/videos/*/cache/
+/videos/*/out/
+/videos/*/history/
+
+__pycache__/
+.DS_Store

@@ -1,0 +1,189 @@
+"""Reading footage: what a file contains, a light copy for the player, and its sound.
+
+The original is only ever opened for reading. Time is always "seconds from the start of the
+file", and picture frame n is the one showing at n / fps, however the camera timed its frames.
+"""
+from __future__ import annotations
+
+import json
+import subprocess
+from dataclasses import dataclass
+from fractions import Fraction
+from pathlib import Path
+from typing import Any, Dict, Iterator, List, Optional, Tuple
+
+import numpy as np
+
+from .core import AUDIO_RATE, IMAGE_TYPES, Problem, ffmpeg, run, tool
+
+LISTEN_RATE = 16000
+PLAYER_RATE = 24000
+PEAK_STEP = 0.01
+USUAL_RATES = [Fraction(24000, 1001), Fraction(24), Fraction(25), Fraction(30000, 1001), Fraction(30),
+               Fraction(50), Fraction(60000, 1001), Fraction(60)]
+HDR_TRANSFERS = {"smpte2084", "arib-std-b67"}
+
+
+@dataclass
+class Media:
+    duration: float
+    width: int
+    height: int
+    fps: Fraction
+    variable: bool
+    hdr: bool
+    video: str
+    audio: str
+
+    def summary(self) -> str:
+        rate = f"{float(self.fps):.3f}".rstrip("0").rstrip(".")
+        notes = [f"{self.width}×{self.height}", f"{rate} fps" + (" (uneven)" if self.variable else "")]
+        return ", ".join(notes + (["HDR"] if self.hdr else []) + ([] if self.audio else ["no sound"]))
+
+
+def _fraction(text: Optional[str]) -> Fraction:
+    try:
+        return Fraction(text or "0")
+    except (ValueError, ZeroDivisionError):
+        return Fraction(0)
+
+
+def probe(path: Path) -> Media:
+    """Read a file's streams, with width and height as the viewer sees them (phone rotation applied)."""
+    raw = json.loads(run([tool("ffprobe"), "-v", "error", "-show_streams", "-show_format", "-of", "json", path], what=f"Reading {path.name}"))
+    streams = raw.get("streams", [])
+    picture = next((s for s in streams if s["codec_type"] == "video" and not s.get("disposition", {}).get("attached_pic")), {})
+    sound = next((s for s in streams if s["codec_type"] == "audio"), {})
+    if not picture and not sound:
+        raise Problem(f"{path.name} has no picture or sound in it.")
+    width, height = int(picture.get("width", 0)), int(picture.get("height", 0))
+    turn = next((int(d["rotation"]) for d in picture.get("side_data_list", []) if "rotation" in d), 0)
+    if abs(turn) % 180 == 90:
+        width, height = height, width
+    average, nominal = _fraction(picture.get("avg_frame_rate")), _fraction(picture.get("r_frame_rate"))
+    average = average or nominal
+    variable = bool(average and nominal) and abs(float(average / nominal) - 1) > 0.005
+    lengths = [raw.get("format", {}).get("duration"), picture.get("duration"), sound.get("duration")]
+    duration = next((float(value) for value in lengths if value not in (None, "N/A")), 0.0)
+    return Media(duration, width, height, average, variable, picture.get("color_transfer") in HDR_TRANSFERS,
+                 picture.get("codec_name", ""), sound.get("codec_name", ""))
+
+
+def edit_rate(rate: Fraction) -> Fraction:
+    """The edit's frame rate: the camera's own, halved above 30 because motion graphics double in cost."""
+    if not rate:
+        return Fraction(30)
+    nearest = min(USUAL_RATES, key=lambda usual: abs(float(usual) - float(rate)))
+    if abs(float(nearest) / float(rate) - 1) > 0.02:
+        return Fraction(30)
+    return nearest / 2 if nearest > 31 else nearest
+
+
+def _has_filter(name: str) -> bool:
+    listing = run([tool("ffmpeg"), "-hide_banner", "-filters"]).decode("utf-8", "replace")
+    return any(line.split()[1:2] == [name] for line in listing.splitlines())
+
+
+def colour_filters(media: Media) -> List[str]:
+    """HDR phone footage looks grey and flat unless it is mapped to normal range first."""
+    if not media.hdr or not _has_filter("zscale"):
+        return []
+    return ["zscale=t=linear:npl=100", "format=gbrpf32le", "zscale=p=bt709", "tonemap=hable:desat=0",
+            "zscale=t=bt709:m=bt709:r=tv", "format=yuv420p"]
+
+
+def steady(fps: Fraction) -> str:
+    """Even frame timing measured from zero, so frame n is always the picture at n / fps."""
+    return f"fps=fps={fps}:start_time=0:round=near"
+
+
+def make_proxy(source: Path, out: Path, media: Media, fps: Fraction, box: int = 960) -> int:
+    """A small copy that seeks instantly. Returns its frame count."""
+    chain = [steady(fps), f"scale=w={box}:h={box}:force_original_aspect_ratio=decrease:force_divisible_by=2",
+             *colour_filters(media), "format=yuv420p", "setsar=1"]
+    key_every = max(1, round(float(fps) / 2))
+    ffmpeg("-y", "-i", source, "-map", "0:v:0", "-an", "-sn", "-dn", "-vf", ",".join(chain), "-c:v", "libx264", "-preset", "veryfast",
+           "-crf", "24", "-g", key_every, "-keyint_min", key_every, "-sc_threshold", "0", "-bf", "0", "-movflags", "+faststart",
+           "-map_metadata", "-1", out, what="Making the preview copy")
+    return count_frames(out)
+
+
+def count_frames(path: Path) -> int:
+    found = run([tool("ffprobe"), "-v", "error", "-select_streams", "v:0", "-count_packets", "-show_entries", "stream=nb_read_packets",
+                 "-of", "csv=p=0", path])
+    return int(found.decode().strip().rstrip(",") or 0)
+
+
+def sound_command(source: Path, rate: int, channels: int, kind: str) -> List[str]:
+    """Decode sound onto the same clock as the picture: late starts and dropouts become silence."""
+    return [tool("ffmpeg"), "-hide_banner", "-v", "error", "-nostdin", "-i", str(source), "-map", "0:a:0", "-vn",
+            "-af", "aresample=async=1000:first_pts=0", "-ac", str(channels), "-ar", str(rate), "-f", kind, "-"]
+
+
+def read_sound(source: Path, rate: int = LISTEN_RATE, channels: int = 1) -> np.ndarray:
+    pcm = np.frombuffer(run(sound_command(source, rate, channels, "f32le"), what="Reading the sound"), np.float32)
+    return pcm.reshape(-1, channels) if channels > 1 else pcm
+
+
+def stream_sound(source: Path, rate: int = AUDIO_RATE, channels: int = 2, block: float = 20.0) -> Iterator[np.ndarray]:
+    """Decode in blocks, so an hour of footage never sits in memory at once."""
+    size = int(block * rate) * channels * 4
+    with subprocess.Popen(sound_command(source, rate, channels, "f32le"), stdout=subprocess.PIPE, stderr=subprocess.PIPE) as process:
+        while True:
+            data = process.stdout.read(size)
+            if not data:
+                break
+            yield np.frombuffer(data, np.float32).reshape(-1, channels)
+        error = process.stderr.read().decode("utf-8", "replace").strip()
+    if process.returncode:
+        raise Problem("Reading the sound failed.", error[-400:])
+
+
+def wav_header(samples: int, rate: int, channels: int) -> bytes:
+    data = samples * channels * 2
+    return b"".join([b"RIFF", (36 + data).to_bytes(4, "little"), b"WAVEfmt ", (16).to_bytes(4, "little"), (1).to_bytes(2, "little"),
+                     channels.to_bytes(2, "little"), rate.to_bytes(4, "little"), (rate * channels * 2).to_bytes(4, "little"),
+                     (channels * 2).to_bytes(2, "little"), (16).to_bytes(2, "little"), b"data", data.to_bytes(4, "little")])
+
+
+def save_wav(path: Path, sound: np.ndarray, rate: int) -> None:
+    """16-bit WAV with a plain 44-byte header, which the player reads by byte position."""
+    channels = 1 if sound.ndim == 1 else sound.shape[1]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    pcm = (np.clip(sound, -1.0, 1.0) * 32767).astype("<i2")
+    with path.open("wb") as out:
+        out.write(wav_header(len(sound), rate, channels))
+        out.write(pcm.tobytes())
+
+
+def peaks(sound: np.ndarray, rate: int) -> np.ndarray:
+    """Loudest sample in every 10 ms as one byte, for drawing the waveform."""
+    hop = int(rate * PEAK_STEP)
+    count = len(sound) // hop
+    top = np.abs(sound[: count * hop]).reshape(count, hop).max(axis=1) if count else np.zeros(0, np.float32)
+    return np.clip(np.round(top * 255), 0, 255).astype(np.uint8)
+
+
+def still(source: Path, seconds: float, out: Path, box: Optional[Tuple[int, int]] = None, media: Optional[Media] = None) -> Path:
+    """One frame as a JPEG or PNG. `box` is the most width and height it may have."""
+    out.parent.mkdir(parents=True, exist_ok=True)
+    chain = colour_filters(media) if media else []
+    if box:
+        chain.append(f"scale=w={box[0]}:h={box[1]}:force_original_aspect_ratio=decrease:force_divisible_by=2")
+    filters = ["-vf", ",".join(chain)] if chain else []
+    if source.suffix.lower() in IMAGE_TYPES:
+        ffmpeg("-y", "-i", source, *filters, "-frames:v", "1", "-q:v", "3", out, what="Reading a picture")
+        return out
+    ffmpeg("-y", "-ss", f"{max(0.0, seconds):.6f}", "-i", source, *filters, "-frames:v", "1", "-q:v", "3", out, what="Grabbing a frame")
+    if not out.is_file():
+        raise Problem(f"No frame at {seconds:.2f} s in {source.name}.")
+    return out
+
+
+def as_saved(media: Media) -> Dict[str, Any]:
+    return {"duration": round(media.duration, 3), "width": media.width, "height": media.height, "fps": str(media.fps),
+            "uneven_frames": media.variable, "hdr": media.hdr, "video": media.video, "audio": media.audio}
+
+
+def from_saved(data: Dict[str, Any]) -> Media:
+    return Media(data["duration"], data["width"], data["height"], Fraction(data["fps"]), data["uneven_frames"], data["hdr"], data["video"], data["audio"])

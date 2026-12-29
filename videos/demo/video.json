@@ -1,0 +1,31 @@
+{
+ "title": "Edit backwards",
+ "source": {
+  "path": "raw/demo-recording.mp4",
+  "fingerprint": "09701123410fba0dd1746f7f8ea310fc4625b35a94991ac48ce3187cfc0ccfc3",
+  "bytes": 1754617,
+  "duration": 56.8,
+  "width": 1280,
+  "height": 720,
+  "fps": "30",
+  "uneven_frames": false,
+  "hdr": false,
+  "video": "h264",
+  "audio": "aac"
+ },
+ "fps": "30",
+ "frames": 1704,
+ "hook": "",
+ "reference": "",
+ "language": "en",
+ "model": "small.en",
+ "names": "",
+ "pacing": {
+  "keep_up_to": 1.4,
+  "dead_over": 2.2,
+  "opening": 0.25,
+  "ending": 0.7,
+  "least_gap": 0.03
+ },
+ "made": "2026-12-29T01:05:49Z"
+}

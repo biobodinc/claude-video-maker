@@ -1,0 +1,169 @@
+{
+ "version": 2,
+ "fps": "30",
+ "frames": 1704,
+ "made": "2026-12-29T01:17:13Z",
+ "clips": [
+  {
+   "id": "c1",
+   "in": 118,
+   "out": 202
+  },
+  {
+   "id": "c2",
+   "in": 416,
+   "out": 513
+  },
+  {
+   "id": "c3",
+   "in": 629,
+   "out": 806
+  },
+  {
+   "id": "c4",
+   "in": 880,
+   "out": 934
+  },
+  {
+   "id": "c5",
+   "in": 992,
+   "out": 1080
+  },
+  {
+   "id": "c6",
+   "in": 1241,
+   "out": 1336
+  },
+  {
+   "id": "c7",
+   "in": 1431,
+   "out": 1646
+  }
+ ],
+ "hook": {
+  "words": [
+   "w0005",
+   "w0010"
+  ],
+  "text": "Most people edit their videos backwards.",
+  "note": "",
+  "asked": ""
+ },
+ "removed": [
+  {
+   "start": 0.0,
+   "end": 3.92,
+   "kind": "dead air",
+   "why": "before the first word",
+   "sure": true
+  },
+  {
+   "start": 2.1,
+   "end": 3.27,
+   "kind": "false start",
+   "why": "started, stopped, then said in full: “Most people edit their”",
+   "sure": true,
+   "words": [
+    "w0001",
+    "w0004"
+   ],
+   "text": "Most people edit their"
+  },
+  {
+   "start": 7.09,
+   "end": 10.0,
+   "kind": "earlier take",
+   "why": "an earlier take of the same line: “They start with the effects and then they never …”",
+   "sure": true,
+   "words": [
+    "w0011",
+    "w0022"
+   ],
+   "text": "They start with the effects and then they never fix the story."
+  },
+  {
+   "start": 11.1,
+   "end": 12.73,
+   "kind": "aside",
+   "why": "talking about the recording: “Sorry, let me do that again.”",
+   "sure": true,
+   "words": [
+    "w0023",
+    "w0028"
+   ],
+   "text": "Sorry, let me do that again."
+  },
+  {
+   "start": 17.109,
+   "end": 20.959,
+   "kind": "dead air",
+   "why": "4.3 s of silence",
+   "sure": true
+  },
+  {
+   "start": 26.869,
+   "end": 29.319,
+   "kind": "dead air",
+   "why": "2.9 s of silence",
+   "sure": true
+  },
+  {
+   "start": 31.57,
+   "end": 32.68,
+   "kind": "false start",
+   "why": "started, stopped, then said in full: “Second, keep the la...”",
+   "sure": true,
+   "words": [
+    "w0060",
+    "w0063"
+   ],
+   "text": "Second, keep the la..."
+  },
+  {
+   "start": 36.52,
+   "end": 39.34,
+   "kind": "earlier take",
+   "why": "an earlier take of the same line: “Third, plan your pictures before you animate anything.”",
+   "sure": true,
+   "words": [
+    "w0073",
+    "w0080"
+   ],
+   "text": "Third, plan your pictures before you animate anything."
+  },
+  {
+   "start": 44.529,
+   "end": 47.689,
+   "kind": "dead air",
+   "why": "3.4 s of silence",
+   "sure": true
+  },
+  {
+   "start": 54.87,
+   "end": 56.8,
+   "kind": "dead air",
+   "why": "after the last word",
+   "sure": true
+  }
+ ],
+ "pauses": [
+  {
+   "start": 24.31,
+   "end": 25.46,
+   "after": "w0049"
+  },
+  {
+   "start": 48.66,
+   "end": 49.86,
+   "after": "w0093"
+  },
+  {
+   "start": 52.05,
+   "end": 52.8,
+   "after": "w0101"
+  }
+ ],
+ "flags": [],
+ "spelling": {},
+ "approved": null
+}

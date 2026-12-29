@@ -1,0 +1,829 @@
+{
+ "language": "en",
+ "words": [
+  {
+   "id": "w0001",
+   "text": "Most",
+   "start": 2.1,
+   "end": 2.35,
+   "sure": 0.52
+  },
+  {
+   "id": "w0002",
+   "text": "people",
+   "start": 2.42,
+   "end": 2.7,
+   "sure": 0.98
+  },
+  {
+   "id": "w0003",
+   "text": "edit",
+   "start": 2.7,
+   "end": 3.02,
+   "sure": 0.99
+  },
+  {
+   "id": "w0004",
+   "text": "their",
+   "start": 3.02,
+   "end": 3.27,
+   "sure": 0.96
+  },
+  {
+   "id": "w0005",
+   "text": "Most",
+   "start": 4.17,
+   "end": 4.37,
+   "sure": 0.76
+  },
+  {
+   "id": "w0006",
+   "text": "people",
+   "start": 4.37,
+   "end": 4.64,
+   "sure": 0.98
+  },
+  {
+   "id": "w0007",
+   "text": "edit",
+   "start": 4.71,
+   "end": 5.13,
+   "sure": 1.0
+  },
+  {
+   "id": "w0008",
+   "text": "their",
+   "start": 5.2,
+   "end": 5.35,
+   "sure": 0.99
+  },
+  {
+   "id": "w0009",
+   "text": "videos",
+   "start": 5.35,
+   "end": 5.81,
+   "sure": 0.99
+  },
+  {
+   "id": "w0010",
+   "text": "backwards.",
+   "start": 5.89,
+   "end": 6.47,
+   "sure": 0.98
+  },
+  {
+   "id": "w0011",
+   "text": "They",
+   "start": 7.09,
+   "end": 7.2,
+   "sure": 0.94
+  },
+  {
+   "id": "w0012",
+   "text": "start",
+   "start": 7.2,
+   "end": 7.46,
+   "sure": 1.0
+  },
+  {
+   "id": "w0013",
+   "text": "with",
+   "start": 7.46,
+   "end": 7.68,
+   "sure": 1.0
+  },
+  {
+   "id": "w0014",
+   "text": "the",
+   "start": 7.68,
+   "end": 7.94,
+   "sure": 0.9
+  },
+  {
+   "id": "w0015",
+   "text": "effects",
+   "start": 8.01,
+   "end": 8.17,
+   "sure": 0.92
+  },
+  {
+   "id": "w0016",
+   "text": "and",
+   "start": 8.25,
+   "end": 8.46,
+   "sure": 0.88
+  },
+  {
+   "id": "w0017",
+   "text": "then",
+   "start": 8.46,
+   "end": 8.62,
+   "sure": 0.98
+  },
+  {
+   "id": "w0018",
+   "text": "they",
+   "start": 8.62,
+   "end": 8.8,
+   "sure": 0.98
+  },
+  {
+   "id": "w0019",
+   "text": "never",
+   "start": 8.8,
+   "end": 9.09,
+   "sure": 0.99
+  },
+  {
+   "id": "w0020",
+   "text": "fix",
+   "start": 9.17,
+   "end": 9.32,
+   "sure": 0.97
+  },
+  {
+   "id": "w0021",
+   "text": "the",
+   "start": 9.32,
+   "end": 9.58,
+   "sure": 0.99
+  },
+  {
+   "id": "w0022",
+   "text": "story.",
+   "start": 9.58,
+   "end": 10.0,
+   "sure": 0.98
+  },
+  {
+   "id": "w0023",
+   "text": "Sorry,",
+   "start": 11.1,
+   "end": 11.47,
+   "sure": 0.57
+  },
+  {
+   "id": "w0024",
+   "text": "let",
+   "start": 11.77,
+   "end": 11.88,
+   "sure": 0.98
+  },
+  {
+   "id": "w0025",
+   "text": "me",
+   "start": 11.88,
+   "end": 12.0,
+   "sure": 1.0
+  },
+  {
+   "id": "w0026",
+   "text": "do",
+   "start": 12.0,
+   "end": 12.16,
+   "sure": 1.0
+  },
+  {
+   "id": "w0027",
+   "text": "that",
+   "start": 12.16,
+   "end": 12.36,
+   "sure": 1.0
+  },
+  {
+   "id": "w0028",
+   "text": "again.",
+   "start": 12.36,
+   "end": 12.73,
+   "sure": 1.0
+  },
+  {
+   "id": "w0029",
+   "text": "They",
+   "start": 14.03,
+   "end": 14.14,
+   "sure": 0.94
+  },
+  {
+   "id": "w0030",
+   "text": "start",
+   "start": 14.14,
+   "end": 14.4,
+   "sure": 1.0
+  },
+  {
+   "id": "w0031",
+   "text": "with",
+   "start": 14.4,
+   "end": 14.62,
+   "sure": 1.0
+  },
+  {
+   "id": "w0032",
+   "text": "the",
+   "start": 14.62,
+   "end": 14.83,
+   "sure": 0.98
+  },
+  {
+   "id": "w0033",
+   "text": "effects",
+   "start": 14.93,
+   "end": 15.27,
+   "sure": 0.98
+  },
+  {
+   "id": "w0034",
+   "text": "and",
+   "start": 15.54,
+   "end": 15.66,
+   "sure": 0.78
+  },
+  {
+   "id": "w0035",
+   "text": "never",
+   "start": 15.66,
+   "end": 15.9,
+   "sure": 0.97
+  },
+  {
+   "id": "w0036",
+   "text": "fix",
+   "start": 15.9,
+   "end": 16.16,
+   "sure": 0.99
+  },
+  {
+   "id": "w0037",
+   "text": "the",
+   "start": 16.16,
+   "end": 16.4,
+   "sure": 1.0
+  },
+  {
+   "id": "w0038",
+   "text": "story.",
+   "start": 16.4,
+   "end": 16.83,
+   "sure": 0.99
+  },
+  {
+   "id": "w0039",
+   "text": "You",
+   "start": 21.13,
+   "end": 21.22,
+   "sure": 0.97
+  },
+  {
+   "id": "w0040",
+   "text": "don't",
+   "start": 21.22,
+   "end": 21.44,
+   "sure": 0.98
+  },
+  {
+   "id": "w0041",
+   "text": "need",
+   "start": 21.44,
+   "end": 21.62,
+   "sure": 1.0
+  },
+  {
+   "id": "w0042",
+   "text": "a",
+   "start": 21.62,
+   "end": 21.76,
+   "sure": 1.0
+  },
+  {
+   "id": "w0043",
+   "text": "better",
+   "start": 21.76,
+   "end": 21.96,
+   "sure": 1.0
+  },
+  {
+   "id": "w0044",
+   "text": "camera.",
+   "start": 21.96,
+   "end": 22.49,
+   "sure": 1.0
+  },
+  {
+   "id": "w0045",
+   "text": "You",
+   "start": 22.94,
+   "end": 23.02,
+   "sure": 0.97
+  },
+  {
+   "id": "w0046",
+   "text": "don't",
+   "start": 23.02,
+   "end": 23.24,
+   "sure": 0.98
+  },
+  {
+   "id": "w0047",
+   "text": "need",
+   "start": 23.24,
+   "end": 23.4,
+   "sure": 1.0
+  },
+  {
+   "id": "w0048",
+   "text": "better",
+   "start": 23.4,
+   "end": 23.66,
+   "sure": 0.99
+  },
+  {
+   "id": "w0049",
+   "text": "software.",
+   "start": 23.66,
+   "end": 24.31,
+   "sure": 0.99
+  },
+  {
+   "id": "w0050",
+   "text": "You",
+   "start": 25.46,
+   "end": 25.56,
+   "sure": 0.99
+  },
+  {
+   "id": "w0051",
+   "text": "need",
+   "start": 25.56,
+   "end": 25.74,
+   "sure": 1.0
+  },
+  {
+   "id": "w0052",
+   "text": "a",
+   "start": 25.74,
+   "end": 25.9,
+   "sure": 0.99
+  },
+  {
+   "id": "w0053",
+   "text": "better",
+   "start": 25.9,
+   "end": 26.16,
+   "sure": 1.0
+  },
+  {
+   "id": "w0054",
+   "text": "order.",
+   "start": 26.16,
+   "end": 26.59,
+   "sure": 0.99
+  },
+  {
+   "id": "w0055",
+   "text": "First,",
+   "start": 29.49,
+   "end": 29.88,
+   "sure": 0.96
+  },
+  {
+   "id": "w0056",
+   "text": "cut",
+   "start": 30.06,
+   "end": 30.18,
+   "sure": 0.98
+  },
+  {
+   "id": "w0057",
+   "text": "the",
+   "start": 30.18,
+   "end": 30.36,
+   "sure": 0.99
+  },
+  {
+   "id": "w0058",
+   "text": "dead",
+   "start": 30.36,
+   "end": 30.56,
+   "sure": 0.98
+  },
+  {
+   "id": "w0059",
+   "text": "air.",
+   "start": 30.56,
+   "end": 30.87,
+   "sure": 0.98
+  },
+  {
+   "id": "w0060",
+   "text": "Second,",
+   "start": 31.57,
+   "end": 31.98,
+   "sure": 0.91
+  },
+  {
+   "id": "w0061",
+   "text": "keep",
+   "start": 32.18,
+   "end": 32.36,
+   "sure": 0.95
+  },
+  {
+   "id": "w0062",
+   "text": "the",
+   "start": 32.43,
+   "end": 32.52,
+   "sure": 0.95
+  },
+  {
+   "id": "w0063",
+   "text": "la...",
+   "start": 32.52,
+   "end": 32.68,
+   "sure": 0.37
+  },
+  {
+   "id": "w0064",
+   "text": "Second,",
+   "start": 33.23,
+   "end": 33.62,
+   "sure": 0.92
+  },
+  {
+   "id": "w0065",
+   "text": "keep",
+   "start": 33.83,
+   "end": 33.99,
+   "sure": 0.95
+  },
+  {
+   "id": "w0066",
+   "text": "the",
+   "start": 34.06,
+   "end": 34.18,
+   "sure": 0.99
+  },
+  {
+   "id": "w0067",
+   "text": "last",
+   "start": 34.18,
+   "end": 34.38,
+   "sure": 0.99
+  },
+  {
+   "id": "w0068",
+   "text": "good",
+   "start": 34.38,
+   "end": 34.66,
+   "sure": 0.97
+  },
+  {
+   "id": "w0069",
+   "text": "take",
+   "start": 34.66,
+   "end": 34.86,
+   "sure": 0.99
+  },
+  {
+   "id": "w0070",
+   "text": "of",
+   "start": 34.86,
+   "end": 35.02,
+   "sure": 0.73
+  },
+  {
+   "id": "w0071",
+   "text": "every",
+   "start": 35.02,
+   "end": 35.32,
+   "sure": 0.99
+  },
+  {
+   "id": "w0072",
+   "text": "line.",
+   "start": 35.32,
+   "end": 35.71,
+   "sure": 1.0
+  },
+  {
+   "id": "w0073",
+   "text": "Third,",
+   "start": 36.52,
+   "end": 36.84,
+   "sure": 0.97
+  },
+  {
+   "id": "w0074",
+   "text": "plan",
+   "start": 37.09,
+   "end": 37.25,
+   "sure": 0.34
+  },
+  {
+   "id": "w0075",
+   "text": "your",
+   "start": 37.25,
+   "end": 37.45,
+   "sure": 0.99
+  },
+  {
+   "id": "w0076",
+   "text": "pictures",
+   "start": 37.52,
+   "end": 37.79,
+   "sure": 0.99
+  },
+  {
+   "id": "w0077",
+   "text": "before",
+   "start": 37.79,
+   "end": 38.21,
+   "sure": 1.0
+  },
+  {
+   "id": "w0078",
+   "text": "you",
+   "start": 38.21,
+   "end": 38.43,
+   "sure": 1.0
+  },
+  {
+   "id": "w0079",
+   "text": "animate",
+   "start": 38.43,
+   "end": 38.79,
+   "sure": 0.99
+  },
+  {
+   "id": "w0080",
+   "text": "anything.",
+   "start": 38.79,
+   "end": 39.34,
+   "sure": 1.0
+  },
+  {
+   "id": "w0081",
+   "text": "third,",
+   "start": 41.55,
+   "end": 41.85,
+   "sure": 0.89
+  },
+  {
+   "id": "w0082",
+   "text": "plan",
+   "start": 42.1,
+   "end": 42.28,
+   "sure": 0.97
+  },
+  {
+   "id": "w0083",
+   "text": "your",
+   "start": 42.28,
+   "end": 42.45,
+   "sure": 0.99
+  },
+  {
+   "id": "w0084",
+   "text": "pictures",
+   "start": 42.52,
+   "end": 42.84,
+   "sure": 0.99
+  },
+  {
+   "id": "w0085",
+   "text": "before",
+   "start": 42.84,
+   "end": 43.22,
+   "sure": 1.0
+  },
+  {
+   "id": "w0086",
+   "text": "you",
+   "start": 43.22,
+   "end": 43.44,
+   "sure": 1.0
+  },
+  {
+   "id": "w0087",
+   "text": "animate",
+   "start": 43.44,
+   "end": 43.84,
+   "sure": 0.99
+  },
+  {
+   "id": "w0088",
+   "text": "anything,",
+   "start": 43.84,
+   "end": 44.38,
+   "sure": 1.0
+  },
+  {
+   "id": "w0089",
+   "text": "do",
+   "start": 47.78,
+   "end": 47.88,
+   "sure": 0.94
+  },
+  {
+   "id": "w0090",
+   "text": "it",
+   "start": 47.88,
+   "end": 48.0,
+   "sure": 0.99
+  },
+  {
+   "id": "w0091",
+   "text": "in",
+   "start": 48.0,
+   "end": 48.14,
+   "sure": 1.0
+  },
+  {
+   "id": "w0092",
+   "text": "that",
+   "start": 48.14,
+   "end": 48.3,
+   "sure": 0.93
+  },
+  {
+   "id": "w0093",
+   "text": "order,",
+   "start": 48.3,
+   "end": 48.66,
+   "sure": 1.0
+  },
+  {
+   "id": "w0094",
+   "text": "end",
+   "start": 49.86,
+   "end": 49.98,
+   "sure": 0.53
+  },
+  {
+   "id": "w0095",
+   "text": "a",
+   "start": 49.98,
+   "end": 50.12,
+   "sure": 0.74
+  },
+  {
+   "id": "w0096",
+   "text": "2",
+   "start": 50.12,
+   "end": 50.3,
+   "sure": 0.77
+  },
+  {
+   "id": "w0097",
+   "text": "hour",
+   "start": 50.3,
+   "end": 50.46,
+   "sure": 0.81
+  },
+  {
+   "id": "w0098",
+   "text": "edit",
+   "start": 50.46,
+   "end": 50.79,
+   "sure": 1.0
+  },
+  {
+   "id": "w0099",
+   "text": "takes",
+   "start": 50.89,
+   "end": 51.04,
+   "sure": 0.98
+  },
+  {
+   "id": "w0100",
+   "text": "20",
+   "start": 51.04,
+   "end": 51.54,
+   "sure": 0.97
+  },
+  {
+   "id": "w0101",
+   "text": "minutes,",
+   "start": 51.54,
+   "end": 52.05,
+   "sure": 0.94
+  },
+  {
+   "id": "w0102",
+   "text": "try",
+   "start": 52.8,
+   "end": 52.96,
+   "sure": 0.98
+  },
+  {
+   "id": "w0103",
+   "text": "it",
+   "start": 52.96,
+   "end": 53.12,
+   "sure": 0.99
+  },
+  {
+   "id": "w0104",
+   "text": "on",
+   "start": 53.12,
+   "end": 53.24,
+   "sure": 0.99
+  },
+  {
+   "id": "w0105",
+   "text": "your",
+   "start": 53.24,
+   "end": 53.38,
+   "sure": 0.99
+  },
+  {
+   "id": "w0106",
+   "text": "next",
+   "start": 53.38,
+   "end": 53.64,
+   "sure": 1.0
+  },
+  {
+   "id": "w0107",
+   "text": "video.",
+   "start": 53.78,
+   "end": 54.17,
+   "sure": 0.91
+  }
+ ],
+ "sounds": [
+  [
+   2.1,
+   3.27
+  ],
+  [
+   4.17,
+   6.47
+  ],
+  [
+   7.09,
+   10.0
+  ],
+  [
+   11.1,
+   12.73
+  ],
+  [
+   14.03,
+   16.83
+  ],
+  [
+   21.13,
+   22.49
+  ],
+  [
+   22.94,
+   24.31
+  ],
+  [
+   25.46,
+   26.59
+  ],
+  [
+   29.49,
+   30.87
+  ],
+  [
+   31.57,
+   32.68
+  ],
+  [
+   33.23,
+   35.71
+  ],
+  [
+   36.52,
+   39.34
+  ],
+  [
+   41.55,
+   44.38
+  ],
+  [
+   47.78,
+   48.66
+  ],
+  [
+   49.86,
+   52.05
+  ],
+  [
+   52.8,
+   54.17
+  ]
+ ],
+ "unclear": [],
+ "noises": [],
+ "room": {
+  "floor": -65.1,
+  "speech": -17.4,
+  "on": -49.8
+ },
+ "model": "small.en",
+ "made": "2026-12-29T01:06:04Z"
+}

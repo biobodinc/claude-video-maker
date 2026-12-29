@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Video desk</title>
+<meta name="claude:search" content="A video editing desk. It plays a rough cut with its waveform and transcript, lets a person drag clip edges, split, undo and put words back, shows a storyboard of planned visuals, and collects approvals and timestamped notes.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="app/app.css">
+</head>
+<body>
+<header class="bar">
+  <h1 id="title">Video desk</h1>
+  <nav id="tabs" role="tablist" aria-label="Steps"></nav>
+  <p id="saved" role="status"></p>
+</header>
+<main id="view"><p class="empty">Opening…</p></main>
+<div id="toast" role="alert" hidden></div>
+<script type="module" src="app/js/main.js"></script>
+</body>
+</html>
