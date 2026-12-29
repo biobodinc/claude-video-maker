@@ -9,8 +9,9 @@ import base64
 import html
 import json
 import shutil
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Sequence
 
 from . import board, review, rough
 from .core import SKILL, Problem, Video, clock, digest, ffmpeg, now, save_json, say
@@ -18,6 +19,7 @@ from .media import PLAYER_RATE, count_frames, wav_header
 
 PLAYER = SKILL / "player"
 FILE_LIMIT, CALL_LIMIT, CALL_FILES = 28 << 20, 60 << 20, 250      # a little under what a page may hold: 32 MiB a file, 64 MiB and 256 files a call
+STILLS_LIMIT = 14 << 20                                           # all storyboard stills together; they travel inside pack.json
 LEAST_BITRATE = 160_000                                           # below this a talking head stops being judgeable
 SOUND_CHUNKS = 58                                                 # ten-second chunks in one part; playback.js reads the sound in the same chunks
 CAPABILITIES = {"db": {}, "ui": {"claims": "all"}}
@@ -39,9 +41,6 @@ def build(video: Video) -> Path:
 
     media = folder / "media"
     _light(video.work / "preview.mp4", media / "work/preview.mp4", state["video"]["frames"] / state["video"]["rate"])
-    for beat in (state["drawn"].get("beats") or {}).values():
-        for still in beat["stills"].values():
-            _copy(video.work / "board" / still, media / "work/board" / still)
     for made in ((state["render"] or {}).get("files") or {}).values():
         _light(video.out / made["file"], media / "out" / made["file"], state["render"]["frames"] / state["video"]["rate"])
     page = video.read("page", {})
@@ -49,6 +48,7 @@ def build(video: Video) -> Path:
         "hosted": True, "made": now(exact=True), "base": {stage: (video.read(name) or {}).get("version") for stage, name in review.DOC_OF.items()}, "taken": page.get("taken"),
         "state": state, "peaks": base64.b64encode((video.work / "peaks.bin").read_bytes()).decode(),
         "sound": {"parts": _sound(video.work / "player.wav", media / "work"), "chunks": SOUND_CHUNKS},
+        "stills": _stills(video, [still for beat in (state["drawn"].get("beats") or {}).values() for still in beat["stills"].values()]),
     })
     return folder
 
@@ -56,6 +56,19 @@ def build(video: Video) -> Path:
 def _copy(source: Path, out: Path) -> None:
     out.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(source, out)
+
+
+def _stills(video: Video, names: Sequence[str]) -> Dict[str, str]:
+    """The storyboard's stills as data addresses. Each redraw changes most of them, and this way that is one file to send, not dozens."""
+    folder = video.work / "board"
+    size = sum((folder / name).stat().st_size for name in names)
+    smaller = ["-vf", "scale=iw/2:-2", "-q:v", 5] if size > STILLS_LIMIT else None
+
+    def read(name: str) -> bytes:
+        return ffmpeg("-i", folder / name, *smaller, "-f", "mjpeg", "-", what="Making a still smaller") if smaller else (folder / name).read_bytes()
+
+    with ThreadPoolExecutor(4) as pool:
+        return {name: "data:image/jpeg;base64," + base64.b64encode(data).decode() for name, data in zip(names, pool.map(read, names))}
 
 
 def _light(source: Path, out: Path, seconds: float) -> None:
@@ -126,17 +139,17 @@ def describe(video: Video, sent: Dict[str, Any]) -> str:
         lines.append(json.dumps(call, ensure_ascii=False))
     if not sent["slug"]:
         lines.append(f"Then declare_capabilities: {json.dumps(CAPABILITIES)}")
-    lines.append(f"Then record it: ve.py pack {video.slug} --published <slug> --version <version from the last call>")
+    lines.append(f"Then record it: ve.py pack {video.slug} --published <slug> --version <version from the last call> --url <its address>")
     return "\n".join(lines)
 
 
-def record(video: Video, slug: str, version: str) -> None:
+def record(video: Video, slug: str, version: str, url: str = "") -> None:
     """Remember where the page lives and what is on it, so the next time only changes are sent."""
     folder = video.work / "page"
     if not (folder / "pack.json").is_file():
         raise Problem("There is no page to record.", f"Make it with: ve.py pack {video.slug}")
     page = video.read("page", {})
-    page.update(slug=slug, version=version, pack=json.loads((folder / "pack.json").read_text("utf-8"))["made"],
+    page.update(slug=slug, version=version, url=url or page.get("url", ""), pack=json.loads((folder / "pack.json").read_text("utf-8"))["made"],
                 files={path.relative_to(folder).as_posix(): digest(path.read_bytes()) for path in sorted(folder.rglob("*")) if path.is_file()})
     video.write("page", page)
 

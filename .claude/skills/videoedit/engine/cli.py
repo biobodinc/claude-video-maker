@@ -233,7 +233,7 @@ def cmd_pack(project: Project, args: argparse.Namespace) -> None:
     if args.published:
         if not args.version:
             raise Problem("Which version did the page get?", "Add --version with the version the last publish returned.")
-        pack.record(video, args.published, args.version)
+        pack.record(video, args.published, args.version, args.url)
         return say(f"✓ Noted. The next ve.py pack {video.slug} lists only what changed.")
     say(pack.describe(video, pack.shipment(video, pack.build(video))))
 
@@ -364,6 +364,7 @@ def build_parser() -> argparse.ArgumentParser:
     pack = add("pack", cmd_pack, "make a copy of the review page to publish, for when they cannot reach this computer")
     pack.add_argument("--published", default="", metavar="SLUG", help="record where it was published")
     pack.add_argument("--version", default="", help="with --published: the version it got")
+    pack.add_argument("--url", default="", help="with --published: its address, to give the person again later")
     add("receive", cmd_receive, "bring in what they decided on the published page").add_argument("file", help="what db_get returned or they pasted, or - to read it from the input")
     wait = add("wait", cmd_wait, "wait until the person approves a stage or sends notes")
     wait.add_argument("stage", choices=("cut", "board", "edit"))

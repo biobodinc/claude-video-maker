@@ -167,7 +167,7 @@ class HostedDesk {
 
   // ---------------------------------------------------------------- reading
 
-  media(path) { return `media/${path}`; }
+  media(path) { return this.pack.stills[path.replace("work/board/", "")] ?? `media/${path}`; }
 
   /** The whole file in memory, so seeking never waits for the network. */
   film(path) {

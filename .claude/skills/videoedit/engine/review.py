@@ -289,5 +289,8 @@ def describe_progress(video: Video) -> str:
         wrong = sum(report["wrong"] for report in made["sync"].values())
         stage("edit", f"version {made['version']}, " + (f"older than the cut or storyboard ({beats + ' to render again' if beats else 'only joining again'})" if old else "up to date") + (f", {wrong} places out of step" if wrong else ", in step at every cut") + (", approved" if approved(video, "edit") else ""),
               f"ve.py render {slug}" if old else "" if approved(video, "edit") else f"they watch it in the player: ve.py open {slug}")
+    page = video.read("page", {}).get("url")
+    if page:
+        lines.append(f"  Their page: {page}")
     lines.append(f"  Next: {following}" if following else "  Finished.")
     return "\n".join(lines)
