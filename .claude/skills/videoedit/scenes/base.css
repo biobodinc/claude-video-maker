@@ -1,0 +1,53 @@
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{background:var(--ground)}
+#root{position:relative;overflow:hidden;background:var(--ground);color:var(--ink);font-family:var(--text-font);font-weight:var(--text-weight);text-rendering:geometricPrecision;-webkit-font-smoothing:antialiased}
+.fill{position:absolute;inset:0}
+.at{position:absolute}
+.column{display:flex;flex-direction:column;justify-content:center;align-items:flex-start}
+.head{font-family:var(--headline-font);font-weight:var(--headline-weight);text-transform:var(--headline-case)}
+.text{font-family:var(--text-font);font-weight:var(--text-weight);text-transform:var(--text-case);line-height:1.18}
+.on-ground{background:var(--ground)}
+.on-accent{background:var(--accent)}
+/* type that sits on one of those fields: its ink, and the block behind a stressed word */
+.ink-ground{color:var(--ink);--em:var(--accent);--em-ink:var(--accent-ink)}
+.ink-accent{color:var(--accent-ink);--em:var(--ground);--em-ink:var(--ink)}
+.ink-tint{--em:none;--em-ink:var(--accent)}
+.ink-same{--em:none;--em-ink:inherit}
+
+/* footage: placed by exact numbers, so the sync check knows where every pixel came from */
+.window{position:absolute;overflow:hidden;background:var(--ground)}
+.frame{position:absolute;inset:0;transform-origin:0 0}
+.shot{position:absolute;inset:0}
+.shot video,.shot img{position:absolute;display:block}
+
+/* a line of type that comes up from behind its own baseline */
+.mask{display:block;width:max-content;overflow:hidden;padding:.05em .1em .07em;margin:-.05em -.1em -.07em}
+.mask>span{display:inline-block;white-space:pre}
+.em{position:relative;display:inline-block;font:inherit}
+.em>i{position:absolute;left:-.09em;right:-.09em;top:.05em;bottom:.02em;background:var(--em);transform-origin:left}
+.em>span{position:relative}
+
+/* type over footage: each line sits on its own strip, which runs in from the edge of the picture */
+.strips .mask{background:var(--ground);padding:.04em .2em .09em var(--edge);margin:0 0 -.01em calc(-1*var(--edge))}
+.strips .em>i{top:0;bottom:0}
+.strips.right{display:flex;flex-direction:column;align-items:flex-end}
+.strips.right .mask{padding:.04em var(--edge) .09em .2em;margin:0 calc(-1*var(--edge)) -.01em 0}
+.who{left:0;width:max-content;line-height:1.05}
+.who .mask{margin:0;padding:.06em .3em .08em var(--edge)}
+.who .role{font-size:.5em;background:var(--accent);color:var(--accent-ink);padding-top:.2em;padding-bottom:.28em}
+.who.row{display:flex}
+.who.row .mask{display:flex;align-items:center}
+.who.row .role{font-size:.62em;padding-left:.5em;padding-right:.6em}
+
+/* missing footage, only ever seen on the storyboard */
+.needed{position:absolute;inset:0;display:grid;align-content:start;justify-items:center;padding-top:24%!important;gap:.5em;text-align:center;background:repeating-linear-gradient(-45deg,#2b2a26 0 28px,#343229 28px 56px);color:#fff;padding:8%}
+.needed span{text-wrap:balance}
+.needed b{background:var(--support);color:#1b1600;padding:.2em .5em}
+
+/* captions */
+.cap{position:absolute;left:0;right:0;text-align:center;font-family:var(--text-font);font-weight:var(--text-weight);line-height:1.14;visibility:hidden}
+.cap .fits{display:block;margin:0 auto;width:max-content}
+.cap b{display:inline-block;font:inherit;white-space:pre}
+.cap.outline{color:#fff;-webkit-text-stroke:.17em #0c0c0c;paint-order:stroke fill;text-shadow:0 .05em .22em #0009}
+.cap.plain{color:#fff;text-shadow:0 .04em .12em #000c,0 0 .5em #0008}
+.cap.box .fits{background:var(--ground);color:var(--ink);padding:.22em .5em .26em}

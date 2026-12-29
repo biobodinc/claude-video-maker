@@ -6,6 +6,7 @@ file", and picture frame n is the one showing at n / fps, however the camera tim
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 from dataclasses import dataclass
 from fractions import Fraction
@@ -92,6 +93,18 @@ def colour_filters(media: Media) -> List[str]:
             "zscale=t=bt709:m=bt709:r=tv", "format=yuv420p"]
 
 
+def tagged_colour(path: Path, media: Media) -> str:
+    """Which YUV matrix a file was saved with. Untagged HD is BT.709 and untagged SD is BT.601, as every player assumes."""
+    said = run([tool("ffprobe"), "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=color_space", "-of", "csv=p=0", path]).decode().strip().strip(",")
+    known = {"bt709": "bt709", "smpte170m": "bt601", "bt470bg": "bt601", "bt2020nc": "bt2020", "bt2020c": "bt2020"}
+    return known.get(said) or ("bt709" if min(media.width, media.height) >= 720 else "bt601")
+
+
+def moving(path: Path, media: Media) -> bool:
+    """Footage, as opposed to a still picture. An animated GIF counts as footage."""
+    return path.suffix.lower() not in IMAGE_TYPES or (path.suffix.lower() == ".gif" and media.duration > 0.2)
+
+
 def steady(fps: Fraction) -> str:
     """Even frame timing measured from zero, so frame n is always the picture at n / fps."""
     return f"fps=fps={fps}:start_time=0:round=near"
@@ -137,6 +150,13 @@ def stream_sound(source: Path, rate: int = AUDIO_RATE, channels: int = 2, block:
         error = process.stderr.read().decode("utf-8", "replace").strip()
     if process.returncode:
         raise Problem("Reading the sound failed.", error[-400:])
+
+
+def loudness_level(path: Path) -> Optional[float]:
+    """How loud a file is, as streaming sites measure it (LUFS). None for silence."""
+    done = subprocess.run([tool("ffmpeg"), "-hide_banner", "-nostdin", "-i", str(path), "-af", "ebur128", "-f", "null", "-"], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    found = re.findall(r"I:\s+(-?\d+(?:\.\d+)?) LUFS", done.stderr.decode("utf-8", "replace"))
+    return float(found[-1]) if found and float(found[-1]) > -60 else None
 
 
 def wav_header(samples: int, rate: int, channels: int) -> bytes:

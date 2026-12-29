@@ -1,7 +1,8 @@
 /**
- * Playwright helper: one JSON request in, one JSON reply out.
- *   node browser.cjs '{"task":"check"}'
- *   node browser.cjs '{"task":"shot","url":"…","out":"frame.png","width":1280,"height":720,"steps":[…]}'
+ * Playwright helper: one JSON request on stdin, one JSON reply on stdout.
+ *   {"task":"check"}
+ *   {"task":"shot","url":"…","out":"frame.png","width":1280,"height":720,"steps":[…]}
+ *   {"task":"stills","scale":0.5,"pages":[{"url":"file:///…","timeline":"b1-long","at":1.2,"width":1920,"height":1080,"out":"b1.jpg"}]}
  * Steps run in order: {"click":"#id"} {"press":"Space"} {"wait":"css"} {"until":"js"} {"run":"js"} {"pause":300}
  */
 const path = require("path");
@@ -44,11 +45,40 @@ async function walk(page, steps) {
   }
 }
 
+/** Draw many scenes at one moment each, a few pages at a time. */
+async function stills(browser, { pages, scale, together = 4 }) {
+  const waiting = [...pages], problems = [], notes = {};
+  const draw = async () => {
+    for (let job = waiting.shift(); job && !problems.length; job = waiting.shift()) {
+      const page = await browser.newPage({ viewport: { width: job.width, height: job.height }, deviceScaleFactor: scale || 1 });
+      page.on("pageerror", (error) => problems.push(`${job.timeline}: ${error.message}`));
+      try {
+        await page.goto(job.url, { waitUntil: "load" });
+        await page.waitForFunction((name) => Boolean(window.__timelines?.[name]), job.timeline, { timeout: 10000 });      // a timeline has then(), so never return it
+        await page.evaluate(async ({ name, at }) => {
+          window.__timelines[name].seek(at);
+          await Promise.all([...document.images].map((image) => image.decode()));
+        }, { name: job.timeline, at: job.at });
+        await page.screenshot({ path: job.out, type: "jpeg", quality: 88 });
+        notes[job.timeline] = await page.evaluate(() => window.__notes || []);
+      } catch (error) {
+        problems.push(`${job.timeline}: ${String(error.message).split("\n")[0]}`);
+      } finally {
+        await page.close();
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(together, pages.length) }, draw));
+  if (problems.length) throw new Error(problems.join("\n"));
+  return { drawn: pages.length, notes };
+}
+
 async function main(request) {
   const folder = playwrightFolder(request.tools);
   const { chromium } = require(folder);
   const browser = await chromium.launch({ args: ["--autoplay-policy=no-user-gesture-required"] });
   try {
+    if (request.task === "stills") return await stills(browser, request);
     const page = await browser.newPage({
       viewport: { width: request.width || 1280, height: request.height || 720 },
       deviceScaleFactor: request.scale || 1,
@@ -72,7 +102,7 @@ async function main(request) {
   }
 }
 
-main(JSON.parse(process.argv[2])).then(
+main(JSON.parse(fs.readFileSync(0, "utf8"))).then(
   (reply) => console.log(JSON.stringify(reply)),
   (error) => {
     console.error(String((error && error.message) || error));

@@ -274,14 +274,27 @@ def quiet_env(**extra: str) -> Dict[str, str]:
     return {**os.environ, "HYPERFRAMES_NO_TELEMETRY": "1", "DO_NOT_TRACK": "1", "PYTHONUTF8": "1", **extra}
 
 
+def memory_size() -> int:
+    """Bytes of memory in this computer, or 8 GB when it will not say."""
+    try:
+        if os.name == "nt":
+            import ctypes
+            state = (ctypes.c_uint64 * 8)()
+            ctypes.cast(state, ctypes.POINTER(ctypes.c_uint32))[0] = ctypes.sizeof(state)
+            return int(state[1]) if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(state)) else 8 << 30
+        return os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
+    except (AttributeError, OSError, ValueError):
+        return 8 << 30
+
+
 def run(command: Sequence[Any], *, stdin: Optional[bytes] = None, cwd: Optional[Path] = None,
-        what: str = "", timeout: Optional[float] = None) -> bytes:
+        what: str = "", timeout: Optional[float] = None, env: Optional[Dict[str, str]] = None) -> bytes:
     """Run a tool and return stdout. A failure becomes a Problem carrying the tool's own last words."""
     parts = [str(part) for part in command]
     try:
         done = subprocess.run(parts, input=stdin, stdin=None if stdin is not None else subprocess.DEVNULL,
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=str(cwd) if cwd else None,
-                              env=quiet_env(), timeout=timeout)
+                              env=env or quiet_env(), timeout=timeout)
     except FileNotFoundError:
         raise Problem(f"{parts[0]} is not installed.", "Run: ve.py setup")
     except subprocess.TimeoutExpired:

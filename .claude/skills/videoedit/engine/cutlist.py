@@ -317,6 +317,16 @@ class Timeline:
                 found.append((clip["in"] + a - start, clip["in"] + b - start))
         return found
 
+    def runs(self) -> List[Tuple[int, int, int]]:
+        """[recording in, recording out, edit start] of every stretch that plays without a jump. Clips that only touch are one."""
+        found: List[List[int]] = []
+        for clip, start in zip(self.clips, self.starts):
+            if found and found[-1][1] == clip["in"]:
+                found[-1][1] = clip["out"]
+            else:
+                found.append([clip["in"], clip["out"], start])
+        return [(first, last, start) for first, last, start in found]
+
     def words(self, words: Words, spelling: Optional[Dict[str, str]] = None) -> List[Dict[str, Any]]:
         """Words that play, with their times in the edit and their corrected spelling. A word plays when its middle does."""
         rate, found = float(self.fps), []

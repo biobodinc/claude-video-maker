@@ -2,11 +2,11 @@
  "title": "Edit backwards",
  "source": {
   "path": "raw/demo-recording.mp4",
-  "fingerprint": "09701123410fba0dd1746f7f8ea310fc4625b35a94991ac48ce3187cfc0ccfc3",
-  "bytes": 1754617,
+  "fingerprint": "7387c2b1743cc271bafd30ac618b7869d3a9adb551dcb6843bf69b1952abb6fb",
+  "bytes": 2167252,
   "duration": 56.8,
-  "width": 1280,
-  "height": 720,
+  "width": 1920,
+  "height": 1080,
   "fps": "30",
   "uneven_frames": false,
   "hdr": false,
@@ -27,5 +27,5 @@
   "ending": 0.7,
   "least_gap": 0.03
  },
- "made": "2026-12-29T01:05:49Z"
+ "made": "2026-12-29T01:38:07Z"
 }

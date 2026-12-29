@@ -248,7 +248,8 @@ def hyperframes_command(project: Project) -> Tuple[List[str], Dict[str, str]]:
 
 def ask_browser(project: Project, request: Dict) -> Dict:
     """Run one Playwright job (see browser.cjs)."""
-    reply = run(["node", ENGINE / "browser.cjs", json.dumps({**request, "tools": str(project.tools)})], what="Playwright", timeout=120)
+    body = json.dumps({**request, "tools": str(project.tools)}).encode("utf-8")
+    reply = run(["node", ENGINE / "browser.cjs"], stdin=body, what="Playwright", timeout=300)
     return json.loads(reply)
 
 

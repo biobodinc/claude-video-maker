@@ -27,9 +27,8 @@ def edited_sound(sound: np.ndarray, rate: int, timeline: Timeline) -> np.ndarray
     """The sound of the edit: every clip end to end, each exactly as long as its picture."""
     fps, channels = timeline.fps, sound.shape[1:]
     out = np.zeros((round(timeline.frames * rate / fps), *channels), np.float32)
-    for clip, start in zip(timeline.clips, timeline.starts):
-        place, stop = round(start * rate / fps), round((start + clip["out"] - clip["in"]) * rate / fps)
-        source = round(clip["in"] * rate / fps)
+    for first, last, start in timeline.runs():
+        place, stop, source = round(start * rate / fps), round((start + last - first) * rate / fps), round(first * rate / fps)
         piece = np.array(sound[source: source + stop - place], np.float32)
         soften(piece, rate)
         out[place: place + len(piece)] = piece
