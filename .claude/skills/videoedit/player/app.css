@@ -132,7 +132,8 @@ claude-comment, claude-share { --claude-color: var(--ink); --claude-height: 30px
 
 /* ---------- shared by the storyboard and the edit */
 .sheet { cursor: pointer; }
-.sheet > * { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.sheet > :is(img, video) { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.veil.soon { animation: appear 0s .4s both; } @keyframes appear { from { visibility: hidden; } }
 .shapes { display: flex; } .shapes button { border-radius: 0; margin-left: -1px; }
 .shapes button:first-child { border-radius: 5px 0 0 5px; } .shapes button:last-child { border-radius: 0 5px 5px 0; }
 .shapes button::before { content: ""; border: 2px solid currentColor; border-radius: 2px; width: 18px; height: 11px; } .shapes button.short::before { width: 9px; height: 15px; }
@@ -165,6 +166,10 @@ claude-comment, claude-share { --claude-color: var(--ink); --claude-height: 30px
 .notes .at { justify-self: start; min-height: 26px; padding: 0 6px 0 2px; margin-left: -4px; background: none; border: 0; font: 600 15px/1 var(--condensed); } .notes .at svg { width: 14px; height: 14px; }
 .notes .row { margin: 0 -9px -4px; gap: 0; } .notes .reply { color: var(--soft); }
 .verdict a, .waiting a { color: inherit; text-underline-offset: 3px; }
+@media (pointer: coarse) {
+  .line { padding-block: 0; } .line .at { min-height: 44px; padding-top: 11px; } .line .text { padding-top: 8px; }
+  .notes .at { min-height: 44px; } .pin::after { content: ""; position: absolute; inset: -14px; }
+}
 
 /* ---------- storyboard */
 .board { display: grid; gap: var(--gap); padding: var(--gap); grid-template-columns: minmax(0, 1fr); }

@@ -12,8 +12,8 @@ const view = document.getElementById("view"), tabs = document.getElementById("ta
 const STEPS = [
   { id: "rough-cut", name: "Rough cut", doc: "cuts", missing: "No rough cut yet. Ask Claude to run it, or use: ve.py rough",
     make: async (app) => {
-      const [peaks] = await Promise.all([app.desk.peaks(), document.fonts.load("500 12px Barlow"), document.fonts.load("600 13px 'Barlow Condensed'")]);
-      return new RoughCut(app.desk, app.state, app.store, peaks);
+      const [peaks, preview] = await Promise.all([app.desk.peaks(), app.desk.film("work/preview.mp4"), document.fonts.load("500 12px Barlow"), document.fonts.load("600 13px 'Barlow Condensed'")]);
+      return new RoughCut(app.desk, app.state, app.store, peaks, preview);
     } },
   { id: "storyboard", name: "Storyboard", doc: "board", missing: "No storyboard yet. Claude draws it while you review the rough cut.", make: (app) => new Storyboard(app) },
   { id: "edit", name: "Edit", doc: "render", early: true, make: (app) => new Edit(app) },
@@ -55,6 +55,17 @@ class App {
     if (this.step !== step) return;                                              // they moved on while it was being made
     view.replaceChildren(views[step.id].node);
     views[step.id].wake?.();
+    this.offerMissed();
+  }
+
+  /** Trims made on the last copy of a hosted page, after Claude had read it. They are one Undo away. */
+  offerMissed() {
+    const { missed } = this.desk;
+    if (!missed || !this.store) return;
+    this.desk.missed = null;
+    this.store.past.push(missed);
+    this.store.tell("change");
+    toast("Your last trims reached this page after Claude made it. Press Undo on the rough cut to get them back.");
   }
 
   drawTabs() {
@@ -90,6 +101,7 @@ class App {
     } else if (!store && state.cuts) this.store = watchSaving(new CutStore(this.desk, state), this.desk);
     for (const one of Object.values(this.views)) one.update?.(this.state);
     this.drawTabs();
+    this.offerMissed();
     if (!this.views[this.step.id]) await this.open();
   }
 

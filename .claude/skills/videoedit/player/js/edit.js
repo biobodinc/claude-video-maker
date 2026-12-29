@@ -8,8 +8,9 @@ export class Edit {
   constructor(app) {
     Object.assign(this, { app, desk: app.desk, rate: app.state.video.rate, beats: [] });
     this.video = el("video", { playsInline: true, preload: "auto", class: "on", onplay: () => this.playing(true), onpause: () => this.playing(false), ontimeupdate: () => this.showTime(), onseeked: () => this.showTime(), onended: () => this.playing(false),
-      onerror: () => this.video.src && toast("The finished video did not load. Ask Claude to render it again.") });
-    this.stage = el("div.stage.sheet", { onclick: () => this.toggle() }, this.video);
+      onerror: () => this.video.src && this.fail("Ask Claude to render it again.") });
+    this.veil = el("p.veil.soon", {}, "Loading the video…");
+    this.stage = el("div.stage.sheet", { onclick: () => this.toggle() }, this.video, this.veil);
     this.strip = new Strip("Beats of the finished video");
     this.news = el("div.news", { role: "status" });
     this.verdict = el("div.verdict");
@@ -78,11 +79,12 @@ export class Edit {
       const { what = "Starting", done = 0, total = 0 } = progress ?? {};
       return say(el("p", {}, `${what}${total ? `: ${done} of ${plural(total, "clip")}` : "…"}`), el("progress", total ? { max: total, value: done } : {}));
     }
-    if (failed) return say(el("p", {}, `The last render stopped: ${failed}`), !this.desk.hosted && el("button.small", { onclick: () => this.render() }, "Try again"));
+    if (this.desk.hosted) return this.app.store.cuts.version === this.desk.pack.base.cut && !changes?.differs ? say() : say(el("p", {}, "The cut or the storyboard changed after this video was made. Claude renders the changed beats once you tell it."));
+    if (failed) return say(el("p", {}, `The last render stopped: ${failed}`), el("button.small", { onclick: () => this.render() }, "Try again"));
     if (!render || !changes?.differs) return say();
     const names = changes.beats.map((id) => this.number(id, render.beats)).filter(Boolean), some = names.length && names.length === changes.beats.length;
     say(el("p", {}, `The cut or the storyboard changed after this video was made. ${!changes.beats.length ? "Nothing has to be rendered, only joined again." : some ? `Only beat${names.length > 1 ? "s" : ""} ${listed(names)} will be rendered again.` : `${plural(changes.beats.length, "beat")} will be rendered.`}`),
-      !this.desk.hosted && el("button.small", { onclick: () => this.render() }, "Make the new version"));
+      el("button.small", { onclick: () => this.render() }, "Make the new version"));
   }
 
   showVerdict() {
@@ -106,19 +108,29 @@ export class Edit {
   // ---------------------------------------------------------------- the video
 
   /** Show the right file, and stay on the same moment when the shape or the version changes. */
-  load() {
-    const { render } = this.app.state, file = render.files[this.app.format] ?? Object.values(render.files)[0], address = this.desk.media(`out/${file.file}`, render.version), { video } = this;
+  async load() {
+    const { render } = this.app.state, file = render.files[this.app.format] ?? Object.values(render.files)[0], wanted = `${file.file} ${render.version}`, { video } = this;
     this.stage.dataset.shape = this.app.format;
     this.shapes.show();
-    if (address === this.address) return;
+    if (wanted === this.shown) return;
+    this.shown = wanted;
+    this.veil.hidden = false;
+    if (this.strip.blocks) this.showStrip();
+    const address = await this.desk.film(`out/${file.file}`, render.version).catch((error) => this.fail(error.message));
+    if (!address || this.shown !== wanted) return;                               // something else was picked in the meantime
     const at = Math.min(video.currentTime, this.seconds - 1 / this.rate), going = !video.paused;
-    this.address = address;
     video.src = address;
     video.addEventListener("loadedmetadata", () => {
+      this.veil.hidden = true;
       if (at > 0) video.currentTime = at;
       if (going) video.play().catch(() => {});
     }, { once: true });
-    if (this.beats.length && this.strip.blocks) this.showStrip();
+  }
+
+  fail(why) {
+    this.shown = "";
+    this.veil.hidden = true;
+    toast(`The finished video did not load. ${why}`);
   }
 
   playing(on) {

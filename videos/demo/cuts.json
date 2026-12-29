@@ -1,5 +1,5 @@
 {
- "version": 1,
+ "version": 3,
  "fps": "30",
  "frames": 1704,
  "made": "2026-12-29T01:38:22Z",
@@ -164,6 +164,13 @@
   }
  ],
  "flags": [],
- "spelling": {},
+ "spelling": {
+  "w0094": "and",
+  "w0081": "Third,",
+  "w0089": "Do",
+  "w0102": "Try",
+  "w0088": "anything.",
+  "w0101": "minutes."
+ },
  "approved": null
 }

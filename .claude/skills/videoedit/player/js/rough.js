@@ -9,12 +9,12 @@ import { clock, el, icon, toast } from "./dom.js";
 const JOIN_WINDOW = 1.4;                       // seconds played either side of a join
 
 export class RoughCut {
-  constructor(desk, state, store, peaks) {
+  constructor(desk, state, store, peaks, preview) {
     const { video, transcript } = state;
     Object.assign(this, { desk, store, video, words: transcript.words, transcript, rate: video.rate, frames: video.frames, picked: null, listening: false });
     this.quietest = (a, b) => quietest(peaks, a, b);
     const videos = [el("video", { tabindex: "-1" }), el("video", { tabindex: "-1" })];
-    this.playback = new Playback(videos, desk.media("work/preview.mp4"), desk.sound(), video.rate);
+    this.playback = new Playback(videos, preview, desk.sound(), video.rate);
     this.veil = el("p.veil", { hidden: true }, "Cut from the edit");
     this.stage = el("div.stage", { style: `--shape:${video.width}/${video.height}`, onclick: () => this.toggle() }, videos, this.veil);
     this.tape = new Tape({ frames: video.frames, rate: video.rate, words: transcript.words, peaks });

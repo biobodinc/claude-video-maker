@@ -23,6 +23,7 @@ class ServerDesk {
 
   /** `version` keeps the browser from showing an older file with the same name. */
   media(path, version) { return `media/${encodeURIComponent(this.slug)}/${path}${version ? `?v=${version}` : ""}`; }
+  async film(path, version) { return this.media(path, version); }
   sound() { return this.media("work/player.wav"); }
 
   async peaks() {
@@ -53,12 +54,17 @@ class ServerDesk {
 }
 
 const DOC_OF = { cut: "cuts", board: "board", edit: "render" };
+const TROUBLE = {
+  invalid_argument: "you can look at this page, but not change it",
+  resource_exhausted: "too much changed at once. Wait a moment and try again",
+  quota_exceeded: "this page has no room left for more",
+};
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const moment = () => new Date().toISOString();
 
-/** Everything the person changes is one document, so Claude can read it back in one go. */
+/** Everything the person decides is one small document (`mine`), so Claude can read it back in one go. */
 class HostedDesk {
   hosted = true;
-  where = "Only kept in this tab";
   after = "Now tell Claude in the chat, or with a comment here, so it can carry on.";
 
   static async open(pack) {
@@ -68,93 +74,160 @@ class HostedDesk {
   }
 
   constructor(pack) {
-    this.pack = pack;
-    this.slug = pack.state.video.slug;
-    this.doc = null;
-    this.changes = 0;
-    this.writing = Promise.resolve();
-    this.start = { pack: pack.made, base: pack.base, had: pack.state.notes.notes.map((note) => note.made), cut: null, approved: this.given(), notes: pack.state.notes.notes, sent: {} };
+    Object.assign(this, { pack, slug: pack.state.video.slug, doc: null, changes: 0, busy: false, missed: null, saving: Promise.resolve(), films: new Map() });
+    this.given = Object.fromEntries(Object.entries(DOC_OF).map(([stage, name]) => [stage, pack.state[name]?.approved ?? null]));
+    const { notes, sent } = pack.state.notes;
+    this.start = { pack: pack.made, base: pack.base, had: notes.map((note) => note.made), cut: null, approved: {}, withdrawn: {}, notes, sent };
     this.mine = structuredClone(this.start);
   }
 
-  /** Approvals that were already there when this page was published. */
-  given() {
-    return Object.fromEntries(Object.entries(DOC_OF).map(([stage, name]) => [stage, this.pack.state[name]?.approved ?? null]));
-  }
+  get where() { return this.doc ? "Saved here. Claude can read it" : "Only kept in this tab"; }
 
-  /** The database can take a minute to answer, so this may finish long after the page has opened. */
+  // ---------------------------------------------------------------- the page's own database
+
+  /** It can take a minute to answer, so this may finish long after the page has opened. */
   async reachDatabase() {
     const db = await Promise.resolve(globalThis.claude?.use?.("db")).catch(() => null);
     if (!db) return;
-    const doc = db.doc(`review/${this.slug}`), saved = await doc.get().catch(() => null);
-    if (!saved) return;
-    if (saved.exists) this.merge(saved.data());
+    const doc = db.doc(`review/${this.slug}`);
+    await new Promise((heard) => doc.onSnapshot((snapshot) => {
+      if (snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) return;              // the store's own answer follows
+      this.hear(doc, snapshot.exists ? structuredClone(snapshot.data()) : null);
+      heard();
+    }, () => (this.doc = null, this.changes++, heard())));
+  }
+
+  /** What the database holds: once on opening, then whenever another tab or device changes it. */
+  hear(doc, theirs) {
+    const first = !this.doc, changed = !same(this.mine, this.start);
     this.doc = doc;
-    this.where = "Saved here. Claude can read it";
-    this.changes++;
-    if (!same(this.mine, saved.exists ? saved.data() : this.start)) this.write({}).catch(() => {});
-    doc.onSnapshot((snapshot) => snapshot.exists && !same(snapshot.data(), this.mine) && !this.busy && this.merge(snapshot.data(), true));
-  }
-
-  /** Take what was saved before, or on another device. Anything changed here while waiting for it stays. */
-  merge(theirs, newer = false) {
-    if (theirs.pack !== this.pack.made) return;                                    // decisions about an older copy; Claude has already read them
-    const pick = (key) => (newer || same(this.mine[key], this.start[key]) ? structuredClone(theirs[key]) : this.mine[key]);
-    const notes = newer ? structuredClone(theirs.notes) : [...theirs.notes, ...this.mine.notes.filter((note) => !theirs.notes.some((other) => other.made === note.made))];
-    this.apply({ ...this.mine, cut: pick("cut"), approved: pick("approved"), sent: pick("sent"), notes });
+    if (first) {
+      if (theirs) this.merge(theirs);
+      if (changed) this.write({}).catch(() => {});                                                 // decisions made while the database was being reached
+    } else if (!theirs || theirs.pack !== this.pack.made || this.busy || same(theirs, this.mine)) return;
+    else this.apply(theirs);
     this.changes++;
   }
 
+  /** Decisions saved earlier. What was changed here while waiting for them stays. */
+  merge(theirs) {
+    const news = theirs.notes.filter((note) => !this.mine.notes.some((other) => other.made === note.made));
+    if (theirs.pack !== this.pack.made) return this.carry(theirs, news);
+    const pick = (key) => (same(this.mine[key], this.start[key]) ? theirs[key] : this.mine[key]);
+    const added = this.mine.notes.filter((note) => !this.start.had.includes(note.made));
+    this.apply({ ...this.mine, cut: pick("cut"), approved: pick("approved"), withdrawn: pick("withdrawn"), sent: pick("sent"), notes: number([...theirs.notes, ...added]) });
+  }
+
+  /** The last copy of this page may hold things Claude had not read when it made this one. */
+  carry(theirs, news) {
+    const { taken } = this.pack, read = taken?.pack === theirs.pack ? taken.page_cut : theirs.base.cut;
+    if (theirs.cut && theirs.cut.version !== read) this.missed = theirs.cut;
+    this.apply({ ...this.mine, notes: number([...this.mine.notes, ...news.filter((note) => note.state === "open" && !theirs.had.includes(note.made))]) });
+  }
+
+  /** Show `mine` over what the page was published with. */
   apply(mine) {
     this.mine = mine;
     const { state } = this.pack;
-    if (mine.cut) Object.assign(state.cuts, mine.cut, { approved: mine.approved.cut });
-    for (const [stage, name] of Object.entries(DOC_OF)) if (state[name]) state[name].approved = mine.approved[stage] ?? null;
+    if (mine.cut) state.cuts = { ...state.cuts, ...mine.cut };
+    for (const [stage, name] of Object.entries(DOC_OF)) {
+      if (!state[name]) continue;
+      const approved = mine.approved[stage] ?? (mine.withdrawn[stage] ? null : this.given[stage]);
+      state[name] = { ...state[name], approved: approved && { ...approved, version: state[name].version } };      // their own trims keep their approval
+    }
     state.notes = { ...state.notes, notes: mine.notes, sent: mine.sent };
   }
 
   async write(change) {
-    this.apply({ ...this.mine, ...change });
+    const before = this.mine;
+    this.apply({ ...before, ...change });
     if (!this.doc) return;
-    const copy = structuredClone(this.mine);
+    const copy = structuredClone(this.mine), saving = this.saving.then(() => this.put(copy));
     this.busy = true;
-    this.writing = this.writing.catch(() => {}).then(() => this.doc.set(copy)).finally(() => (this.busy = !same(copy, this.mine)));
-    await this.writing;
+    this.saving = saving.catch(() => {});
+    try {
+      await saving;
+    } catch (error) {
+      if (same(copy, this.mine)) this.apply(before);
+      throw new Error(TROUBLE[error.code] ?? "Claude's storage did not answer. Try again in a moment");
+    } finally {
+      if (same(copy, this.mine)) this.busy = false;
+    }
   }
 
+  async put(copy) {
+    try {
+      await this.doc.set(copy);
+    } catch (error) {
+      if (error.code !== "unavailable") throw error;
+      await new Promise((go) => setTimeout(go, 400 + Math.random() * 600));
+      await this.doc.set(copy);
+    }
+  }
+
+  // ---------------------------------------------------------------- reading
+
   media(path) { return `media/${path}`; }
+
+  /** The whole file in memory, so seeking never waits for the network. */
+  film(path) {
+    if (!this.films.has(path)) {
+      this.films.set(path, fetch(this.media(path)).then(async (reply) => {
+        if (!reply.ok) throw new Error(`${path} answered ${reply.status}`);
+        return URL.createObjectURL(new Blob([await reply.arrayBuffer()], { type: "video/mp4" }));
+      }).catch((error) => (this.films.delete(path), Promise.reject(error))));
+    }
+    return this.films.get(path);
+  }
+
   sound() { return { parts: this.pack.sound.parts.map((name) => this.media(name)), chunks: this.pack.sound.chunks }; }
   async peaks() { return Uint8Array.from(atob(this.pack.peaks), (letter) => letter.charCodeAt(0)); }
   async videos() { return []; }
   async state() { return this.pack.state; }
   async stamp() { return { files: { page: this.changes }, jobs: {} }; }
 
+  // ---------------------------------------------------------------- deciding
+
   async saveCut({ clips, flags, spelling }) {
-    const { cuts, joins } = this.pack.state, version = cuts.version + 1;
-    const cut = cuts.approved && { ...cuts.approved, version };
-    await this.write({ cut: { version, clips, flags, spelling }, approved: { ...this.mine.approved, cut } });
+    const { cuts, joins } = this.pack.state;
+    await this.write({ cut: { version: cuts.version + 1, clips, flags, spelling } });
     this.pack.state.joins = { ...joins, ...recheck(joins, clips) };
     return { cuts: this.pack.state.cuts, joins: this.pack.state.joins };
   }
 
   async approve(stage, version, undo = false) {
-    await this.write({ approved: { ...this.mine.approved, [stage]: undo ? null : { version, at: new Date().toISOString(), via: "page" } } });
+    const approved = { ...this.mine.approved }, withdrawn = { ...this.mine.withdrawn };
+    delete approved[stage];
+    delete withdrawn[stage];
+    if (undo) withdrawn[stage] = moment();
+    else approved[stage] = { version, at: moment(), via: "page" };
+    await this.write({ approved, withdrawn });
     return this.pack.state[DOC_OF[stage]];
   }
 
   async addNote(note) {
-    const highest = Math.max(0, ...this.mine.notes.map((n) => Number(n.id.slice(1))));
-    await this.write({ notes: [...this.mine.notes, { beat: "", at: 0, into: 0, ...note, id: `n${highest + 1}`, state: "open", made: new Date().toISOString(), reply: "" }] });
+    await this.write({ notes: number([...this.mine.notes, { beat: "", at: 0, into: 0, ...note, id: "", state: "open", made: moment(), reply: "" }]) });
   }
 
-  changeNote(id, change) { return this.write({ notes: this.mine.notes.map((note) => (note.id === id ? { ...note, ...change, changed: new Date().toISOString() } : note)) }); }
+  changeNote(id, change) { return this.write({ notes: this.mine.notes.map((note) => (note.id === id ? { ...note, ...change, changed: moment(), reply: "" } : note)) }); }
   removeNote(id) { return this.write({ notes: this.mine.notes.filter((note) => note.id !== id) }); }
-  send(stage) { return this.write({ sent: { ...this.mine.sent, [stage]: new Date().toISOString() } }); }
+  send(stage) { return this.write({ sent: { ...this.mine.sent, [stage]: moment() } }); }
 
   /** What to paste in the chat when this page cannot save for Claude to read. */
   summary() {
     return `My decisions on “${this.pack.state.video.title}”, for ve.py receive:\n${JSON.stringify(this.mine)}`;
   }
+}
+
+/** Notes keep the ID they have, unless another note has it already. */
+function number(notes) {
+  const used = new Set();
+  let highest = Math.max(0, ...notes.map((note) => Number(note.id.slice(1)) || 0));
+  return notes.map((note) => {
+    const id = note.id && !used.has(note.id) ? note.id : `n${++highest}`;
+    used.add(id);
+    return { ...note, id };
+  });
 }
 
 /** Joins that did not move keep their verdict; new ones wait for Claude to listen to them. */

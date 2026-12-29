@@ -227,6 +227,31 @@ def cmd_open(project: Project, args: argparse.Namespace) -> None:
     server.serve(project, Video.open(project, args.video) if args.video else None, args.port, not args.no_browser)
 
 
+def cmd_pack(project: Project, args: argparse.Namespace) -> None:
+    from . import pack
+    video = Video.open(project, args.video)
+    if args.published:
+        if not args.version:
+            raise Problem("Which version did the page get?", "Add --version with the version the last publish returned.")
+        pack.record(video, args.published, args.version)
+        return say(f"✓ Noted. The next ve.py pack {video.slug} lists only what changed.")
+    say(pack.describe(video, pack.shipment(video, pack.build(video))))
+
+
+def cmd_receive(project: Project, args: argparse.Namespace) -> None:
+    from . import pack, review
+    video = Video.open(project, args.video)
+    try:
+        text = sys.stdin.read() if args.file == "-" else Path(args.file).read_text("utf-8")
+    except OSError:
+        raise Problem(f"There is no file {args.file}.") from None
+    told = review.take_in(video, pack.read_decisions(text))
+    say("From their page:" if told else "Nothing new from their page.")
+    for line in told:
+        say(f"  {line}")
+    say(review.describe_progress(video))
+
+
 def cmd_wait(project: Project, args: argparse.Namespace) -> int:
     from . import review
     video = Video.open(project, args.video)
@@ -275,7 +300,7 @@ def build_parser() -> argparse.ArgumentParser:
         command = commands.add_parser(name, help=help, description=help)
         command.set_defaults(run=run)
         if video:
-            needed = name in ("wait", "approve")               # another word follows, so the name cannot be left out
+            needed = name in ("wait", "approve", "receive")    # another word follows, so the name cannot be left out
             command.add_argument("video", nargs=None if needed else "?", help="the video's folder name in videos/" + ("" if needed else " (not needed when there is only one)"))
         return command
 
@@ -336,6 +361,10 @@ def build_parser() -> argparse.ArgumentParser:
     player = add("open", cmd_open, "open the player in the browser")
     player.add_argument("--port", type=int, default=4747)
     player.add_argument("--no-browser", action="store_true", help="only print the address")
+    pack = add("pack", cmd_pack, "make a copy of the review page to publish, for when they cannot reach this computer")
+    pack.add_argument("--published", default="", metavar="SLUG", help="record where it was published")
+    pack.add_argument("--version", default="", help="with --published: the version it got")
+    add("receive", cmd_receive, "bring in what they decided on the published page").add_argument("file", help="what db_get returned or they pasted, or - to read it from the input")
     wait = add("wait", cmd_wait, "wait until the person approves a stage or sends notes")
     wait.add_argument("stage", choices=("cut", "board", "edit"))
     wait.add_argument("--minutes", type=float, default=0, help="stop waiting after this long (default: never)")

@@ -7,10 +7,11 @@ from __future__ import annotations
 
 import threading
 import time
-from typing import Any, Dict, List, Optional
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Set
 
 from . import cutlist, rough
-from .core import Problem, Video, clock, now
+from .core import Problem, Video, clock, load_json, now
 
 STAGES = {"cut": "rough cut", "board": "storyboard", "edit": "finished video"}
 DOC_OF = {"cut": "cuts", "board": "storyboard", "edit": "render"}
@@ -19,6 +20,18 @@ LOCK = threading.RLock()                    # one writer at a time inside the pl
 
 class Conflict(Exception):
     """The file changed since the player last read it."""
+
+
+def overview(video: Video) -> Dict[str, Any]:
+    """Everything the player shows about a video."""
+    from . import board, render
+    meta, source, made = video.meta, video.meta["source"], video.read("render")
+    return {
+        "video": {"slug": video.slug, "title": meta["title"], "rate": float(video.fps), "frames": meta["frames"], "source": Path(source["path"]).name,
+                  "width": source["width"], "height": source["height"], "reference": Path(meta["reference"]).name},
+        "transcript": video.read("transcript"), "cuts": video.read("cuts"), "joins": video.read("joins"), "board": video.read("storyboard"), "drawn": board.drawn(video),
+        "notes": read_notes(video), "render": made, "changes": render.changes(video) if made else None, "reference_pace": (load_json(video.work / "reference.json") or {}).get("pace"),
+    }
 
 
 # ---------------------------------------------------------------- the cut list, as saved by the player
@@ -44,8 +57,8 @@ def save_cut(video: Video, change: Dict[str, Any]) -> Dict[str, Any]:
 
 # ---------------------------------------------------------------- approvals
 
-def approve(video: Video, stage: str, version: Optional[int] = None, via: str = "player", said: str = "", undo: bool = False) -> Dict[str, Any]:
-    """Record a person's yes to one exact version."""
+def approve(video: Video, stage: str, version: Optional[int] = None, via: str = "player", said: str = "", undo: bool = False, at: str = "") -> Dict[str, Any]:
+    """Record a person's yes to one exact version. `at` is when they gave it, if that was not just now."""
     if stage not in DOC_OF:
         raise Problem(f"There is nothing called “{stage}” to approve.", "Stages: " + ", ".join(DOC_OF))
     if via == "chat" and not said.strip():
@@ -57,7 +70,7 @@ def approve(video: Video, stage: str, version: Optional[int] = None, via: str = 
         elif version is not None and version != doc["version"]:
             raise Conflict()
         else:
-            doc["approved"] = {"version": doc["version"], "at": now(), "via": via, **({"said": said.strip()} if said else {})}
+            doc["approved"] = {"version": doc["version"], "at": at[:40] or now(exact=True), "via": via, **({"said": said.strip()} if said else {})}
         video.write(DOC_OF[stage], doc)
         return doc
 
@@ -87,9 +100,12 @@ def add_note(video: Video, stage: str, text: str, at: float = 0.0, beat: str = "
         raise Problem("A note needs some words.")
     with LOCK:
         doc = read_notes(video)
-        highest = max((int(note["id"][1:]) for note in doc["notes"]), default=0)
+        highest, made = max((int(note["id"][1:]) for note in doc["notes"]), default=0), now(exact=True)
+        while any(note["made"] == made for note in doc["notes"]):                        # the moment is what tells notes apart on the hosted page
+            time.sleep(0.001)
+            made = now(exact=True)
         note = {"id": f"n{highest + 1}", "stage": stage, "at": round(max(0.0, float(at)), 2), "beat": beat[:12], "into": round(max(0.0, float(into)), 2), "text": text[:2000],
-                "state": "open", "made": now(exact=True), "reply": ""}
+                "state": "open", "made": made, "reply": ""}
         doc["notes"].append(note)
         _save_notes(video, doc)
         return note
@@ -117,37 +133,60 @@ def send_notes(video: Video, stage: str) -> Dict[str, Any]:
     """The person is done writing notes and wants them acted on."""
     with LOCK:
         doc = read_notes(video)
-        doc["sent"][stage] = now()
+        doc["sent"][stage] = now(exact=True)
         _save_notes(video, doc)
         return doc
 
 
 def take_in(video: Video, mine: Dict[str, Any]) -> List[str]:
-    """Bring in what the person decided on the hosted review page. Returns what changed, in words."""
+    """Bring in what the person decided on the hosted review page. Returns what changed, in words.
+
+    A trim or an approval only counts for the version it was made on. If that stage has moved on here since the page
+    was published, it is reported and left out. Notes always come in.
+    """
     with LOCK:
-        base, before = mine.get("base") or {}, video.read("page", {})
-        again, told = before.get("pack") == mine["pack"], []
-        for stage, name in DOC_OF.items():
-            doc, seen = video.read(name), base.get(stage)
-            if doc and seen is not None and doc["version"] not in (seen, before.get(stage) if again else None):
-                raise Problem(f"The {STAGES[stage]} changed here after that page was published (version {doc['version']}, the page shows {seen}).",
-                              f"Publish it again with: ve.py pack {video.slug}")
-        trims, cuts = mine.get("cut"), video.read("cuts")
-        if trims and any(trims[key] != cuts[key] for key in ("clips", "spelling")) or trims and [f["state"] for f in trims["flags"]] != [f["state"] for f in cuts["flags"]]:
-            cuts = save_cut(video, {**trims, "base": cuts["version"]})["cuts"]
-            told.append(f"their trims: {len(cuts['clips'])} clips, {clock(rough.timeline_of(video, cuts).seconds)}")
-        for stage, name in DOC_OF.items():
-            doc, given = video.read(name), (mine.get("approved") or {}).get(stage)
-            if doc and bool(given) != approved(video, stage):
-                approve(video, stage, via="page", undo=not given)
-                told.append(f"the {STAGES[stage]} is approved" if given else f"the approval of the {STAGES[stage]} was taken back")
-        told += _merge_notes(video, mine)
-        video.write("page", {"pack": mine["pack"], **{stage: video.read(name)["version"] for stage, name in DOC_OF.items() if video.read(name)}})
+        base, page = mine.get("base") or {}, video.read("page", {})
+        last = page.get("taken") or {}
+        taken = last if last.get("pack") == mine["pack"] else {}
+        docs = {stage: video.read(name) for stage, name in DOC_OF.items()}
+        current = {stage: bool(doc) and doc["version"] in (base.get(stage), taken.get(stage)) for stage, doc in docs.items()}
+        told, cuts, trims = [], docs["cut"], mine.get("cut")
+        if trims and trims["version"] != taken.get("page_cut", base.get("cut")):
+            if current["cut"]:
+                cuts = save_cut(video, {**trims, "base": cuts["version"]})["cuts"]
+                told.append(f"their trims: {len(cuts['clips'])} clips, {clock(rough.timeline_of(video, cuts).seconds)}")
+            else:
+                told.append(f"! they trimmed version {base.get('cut')} of the rough cut, but it is at version {cuts['version']} here, so their trims were left out")
+        answers = {stage: str(given["at"]) for stage, given in (mine.get("approved") or {}).items() if docs.get(stage)}
+        for stage, at in answers.items():
+            if approved(video, stage) or taken.get("answers", {}).get(stage) == at:
+                continue
+            if current[stage]:
+                approve(video, stage, via="page", at=at)
+                told.append(f"the {STAGES[stage]} is approved")
+            else:
+                told.append(f"! they approved the {STAGES[stage]} as it was on that page, but it is at version {docs[stage]['version']} here, so it still needs their yes")
+        for stage, at in (mine.get("withdrawn") or {}).items():
+            if docs.get(stage) and approved(video, stage) and _later(str(at), video.read(DOC_OF[stage])["approved"]["at"]):
+                approve(video, stage, undo=True)
+                told.append(f"the approval of the {STAGES[stage]} was taken back")
+        told += _merge_notes(video, mine, {*(mine.get("had") or []), *taken.get("notes", [])})
+        page["taken"] = {"pack": mine["pack"], "page_cut": trims["version"] if trims else base.get("cut"), "answers": answers, "notes": [note["made"] for note in mine.get("notes") or []],
+                         **{stage: video.read(name)["version"] for stage, name in DOC_OF.items() if current[stage]}}
+        video.write("page", page)
         return told
 
 
-def _merge_notes(video: Video, mine: Dict[str, Any]) -> List[str]:
-    """Notes from the page join the ones here. A note is the same note when it was made at the same moment."""
+def _later(moment: str, other: str) -> bool:
+    """Whether one timestamp is after another, with or without milliseconds."""
+    return moment.rstrip("Z") > other.rstrip("Z")
+
+
+def _merge_notes(video: Video, mine: Dict[str, Any], seen: Set[str]) -> List[str]:
+    """Notes from the page join the ones here. A note is the same note when it was made at the same moment.
+
+    `seen` are the notes the page has shown before: one of those that is gone now was deleted there.
+    """
     doc, told = read_notes(video), []
     here = {note["made"]: note for note in doc["notes"]}
     highest = max((int(note["id"][1:]) for note in doc["notes"]), default=0)
@@ -162,11 +201,11 @@ def _merge_notes(video: Video, mine: Dict[str, Any]) -> List[str]:
                                  "text": str(note["text"])[:2000], "state": "open", "made": str(note["made"])[:40], "reply": ""})
             told.append(f"a new note, n{highest}")
     there = {note["made"] for note in mine.get("notes") or []}
-    dropped = [note for note in doc["notes"] if note["made"] in (mine.get("had") or []) and note["made"] not in there and note["state"] == "open"]
+    dropped = [note for note in doc["notes"] if note["made"] in seen and note["made"] not in there and note["state"] == "open"]
     doc["notes"] = [note for note in doc["notes"] if note not in dropped]
     told += [f"note {note['id']} was deleted" for note in dropped]
     for stage, moment in (mine.get("sent") or {}).items():
-        if stage in STAGES and str(moment) > doc["sent"].get(stage, ""):
+        if stage in STAGES and _later(str(moment), doc["sent"].get(stage, "")):
             doc["sent"][stage] = str(moment)[:40]
             told.append(f"they sent their notes on the {STAGES[stage]}")
     _save_notes(video, doc)
@@ -185,7 +224,7 @@ def open_notes(video: Video, stage: Optional[str] = None) -> List[Dict[str, Any]
 def handed_over(video: Video, stage: str) -> List[Dict[str, Any]]:
     """Notes they have sent that nobody has acted on or answered yet."""
     sent = read_notes(video)["sent"].get(stage, "")
-    return [note for note in open_notes(video, stage) if not note["reply"] and (note.get("changed") or note["made"]) <= sent]
+    return [note for note in open_notes(video, stage) if not note["reply"] and not _later(note.get("changed") or note["made"], sent)]
 
 
 def describe_notes(notes: List[Dict[str, Any]]) -> str:

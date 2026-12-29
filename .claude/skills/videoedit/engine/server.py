@@ -93,14 +93,7 @@ class Desk:
             self.jobs.start(video.slug, "board", lambda: board.draw(video))
 
     def state(self, video: Video) -> Any:
-        meta = video.meta
-        return {
-            "video": {"slug": video.slug, "title": meta["title"], "rate": float(video.fps), "frames": meta["frames"], "source": Path(meta["source"]["path"]).name,
-                      "width": meta["source"]["width"], "height": meta["source"]["height"], "reference": Path(meta["reference"]).name},
-            "transcript": video.read("transcript"), "cuts": video.read("cuts"), "joins": video.read("joins"),
-            "board": video.read("storyboard"), "drawn": board.drawn(video), "notes": review.read_notes(video), "render": video.read("render"),
-            "changes": render.changes(video) if video.read("render") else None, "reference_pace": (load_json(video.work / "reference.json") or {}).get("pace"), **self.stamp(video),
-        }
+        return {**review.overview(video), **self.stamp(video)}
 
     def listen(self, video: Video) -> None:
         def work() -> None:

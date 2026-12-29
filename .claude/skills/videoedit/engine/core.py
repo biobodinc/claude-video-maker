@@ -198,7 +198,7 @@ def fingerprint(path: Path) -> str:
 class Video:
     """One video's own folder. Footage choices, cut list, storyboard and notes never leave it."""
 
-    DOCS = ("video", "transcript", "cuts", "storyboard", "notes", "joins", "render")
+    DOCS = ("video", "transcript", "cuts", "storyboard", "notes", "joins", "render", "page")
 
     def __init__(self, project: Project, slug: str) -> None:
         self.project, self.slug = project, slug
