@@ -59,6 +59,12 @@ export function moveEdge(clips, id, side, frame, frames) {
 
 export const clipAt = (clips, frame) => clips.find((clip) => clip.in <= frame && frame < clip.out);
 
+/** 'the' as the first word of a sentence. Names like iPhone stay as they are. */
+function capital(text) {
+  const found = /^(["'“‘(\[]*)(\p{L})(.*)$/su.exec(text);
+  return found && found[3] === found[3].toLowerCase() ? found[1] + found[2].toUpperCase() + found[3] : text;
+}
+
 /** Converts between recording frames and frames of the finished edit. */
 export class Timeline {
   constructor(clips, fps) {
@@ -85,17 +91,21 @@ export class Timeline {
     return this.clips[0]?.in ?? 0;
   }
 
-  /** Words that play, with their times in the edit and corrected spelling. A word plays when its middle does. */
+  /**
+   * Words that play, with their times in the edit and corrected spelling. A word plays when its middle does.
+   * A sentence starts with a capital, also when a cut or a pause made it start there.
+   */
   words(words, spelling = {}) {
     const found = [];
     for (const word of words) {
       const index = this.clips.findIndex((clip) => plays(clip, word, this.fps));
       if (index < 0) continue;
       const clip = this.clips[index];
-      const offset = (this.starts[index] - clip.in) / this.fps;
+      const offset = (this.starts[index] - clip.in) / this.fps, before = found.at(-1);
+      const opens = !before || (endsSentence(before.text) && word.start - before.source[1] >= 0.3);
       found.push({
         ...word,
-        text: spelling[word.id] ?? word.text,
+        text: spelling[word.id] ?? (opens ? capital(word.text) : word.text),
         start: Math.max(word.start, clip.in / this.fps) + offset,
         end: Math.min(word.end, clip.out / this.fps) + offset,
         clip: clip.id,
@@ -189,4 +199,12 @@ export function restoreWords(clips, breath, first, last, fps, frames) {
   const at = (seconds) => Math.min(frames, Math.max(0, Math.round(seconds * fps)));
   const [start, end] = breath.around(first, last);
   return including(clips, at(start), at(end), Math.round(0.2 * fps));
+}
+
+/** The cut after a person answered a flag with "cut", "restore" or "leave". A flag about words cuts like words do: with a breath left, and no scraps. */
+export function answer(clips, breath, flag, state, fps, frames) {
+  if (state === "leave") return clips;
+  if (!flag.words) return (state === "cut" ? without : including)(clips, flag.in, flag.out);
+  const [first, last] = flag.words.map((id) => breath.words.findIndex((word) => word.id === id));
+  return (state === "cut" ? cutWords : restoreWords)(clips, breath, first, last, fps, frames);
 }

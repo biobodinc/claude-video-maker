@@ -1,0 +1,45 @@
+{
+ "cut_version": 1,
+ "at": "2026-12-29T09:09:19Z",
+ "joins": [
+  {
+   "id": "j1",
+   "left": "c1",
+   "right": "c2",
+   "out": 359,
+   "in": 507,
+   "at": 7.2,
+   "gap": 0.5,
+   "ok": true,
+   "notes": [],
+   "heard": []
+  },
+  {
+   "id": "j2",
+   "left": "c2",
+   "right": "c3",
+   "out": 671,
+   "in": 690,
+   "at": 13.76,
+   "gap": 0.48,
+   "ok": true,
+   "notes": [],
+   "heard": []
+  },
+  {
+   "id": "j3",
+   "left": "c3",
+   "right": "c4",
+   "out": 980,
+   "in": 1036,
+   "at": 25.36,
+   "gap": 0.47,
+   "ok": true,
+   "notes": [],
+   "heard": []
+  }
+ ],
+ "clean": 3,
+ "to_check": 0,
+ "unheard": 0
+}

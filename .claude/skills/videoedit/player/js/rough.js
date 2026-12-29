@@ -1,5 +1,5 @@
 /** The rough cut tab: ties the picture, the tape, the words and the checks to one cut. */
-import { Breath, Timeline, clipAt, cutWords, including, moveEdge, restoreWords, split, without } from "./cuts.js";
+import { Breath, Timeline, answer, clipAt, cutWords, including, moveEdge, restoreWords, split, without } from "./cuts.js";
 import { Checks } from "./checks.js";
 import { Playback, piecesFrom } from "./playback.js";
 import { Tape } from "./tape.js";
@@ -216,7 +216,8 @@ export class RoughCut {
 
   answer({ id, state }) {
     const { store } = this, flag = store.flags.find((f) => f.id === id);
-    const clips = state === "cut" ? without(store.clips, flag.in, flag.out) : state === "restore" ? including(store.clips, flag.in, flag.out) : store.clips;
+    const clips = answer(store.clips, this.breath, flag, state, this.rate, this.frames);
+    if (!clips.length) return toast("That would leave nothing in the edit.");
     store.change({ clips, flags: store.flags.map((f) => (f === flag ? { ...f, state } : f)) });
   }
 

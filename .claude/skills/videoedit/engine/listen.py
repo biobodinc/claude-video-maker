@@ -17,6 +17,7 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tupl
 import numpy as np
 
 from .media import LISTEN_RATE
+from .takes import capital, ends_sentence
 
 HOP = 0.01                # loudness resolution, seconds
 JOIN_GAP = 0.35           # quieter than this for this long separates two phrases
@@ -313,6 +314,9 @@ def transcribe(sound: np.ndarray, listener: Listener, report: Callable[[str], No
             unclear.append(phrase)
     for number, word in enumerate(words, 1):
         word.id = f"w{number:04d}"
+        before = words[number - 2] if number > 1 else None
+        if not before or ends_sentence(before.text) and word.start - before.end >= 0.3:       # phrases are heard on their own, so some start in lower case
+            word.text = capital(word.text)
     return {
         "language": listener.language,
         "words": [{"id": w.id, "text": w.text, "start": w.start, "end": w.end, "sure": round(w.sure, 2)} for w in words],

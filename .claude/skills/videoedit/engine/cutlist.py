@@ -14,7 +14,7 @@ import numpy as np
 
 from .core import Problem, frame_time, now
 from .listen import HOP
-from .takes import Decision, Verdict, decide, ends_sentence, plain, quote
+from .takes import Decision, Verdict, capital, decide, ends_sentence, plain, quote
 
 Words = Sequence[Dict[str, Any]]
 Clip = Dict[str, Any]
@@ -111,7 +111,8 @@ class _Builder:
         self.unclear = [tuple(span) for span in transcript.get("unclear", [])]
         self.kept = [i for i in range(len(words)) if i not in decision.cut]
         self.length = float(frames / fps)
-        self.breath = Breath(words, self.unclear + list(transcript.get("noises", [])), level, self.length, pacing.least_gap)
+        self.noises = [tuple(span) for span in transcript.get("noises", [])]
+        self.breath = Breath(words, self.unclear + self.noises, level, self.length, pacing.least_gap)
         self.breath.learn(self.kept)
         self.removed: List[Dict[str, Any]] = []
         self.flags: List[Dict[str, Any]] = []
@@ -147,7 +148,9 @@ class _Builder:
             self._flag_unclear(a["end"], b["start"], cut=True)
             return edges
         if gap > self.pacing.keep_up_to:
-            self._flag("pause", edges, "cut", f"{gap:.1f} s of silence after “{a['text']}”. Kept as a pause; tighten it if it drags.")
+            noisy, after = any(a["end"] <= start and end <= b["start"] for start, end in self.noises), a["text"].strip(".,;:!?…")
+            self._flag("pause", edges, "cut", f"{gap:.1f} s of silence after “{after}”. Kept as a pause; tighten it if it drags." if not noisy else
+                       f"A pause of {gap:.1f} s after “{after}”, with a noise in it. Kept; cutting it takes the noise out too.")
             return None
         if gap >= 0.7:
             self.pauses.append({"start": round(a["end"], 3), "end": round(b["start"], 3), "after": a["id"]})
@@ -162,9 +165,9 @@ class _Builder:
             self.removed.append({"start": a["start"], "end": b["end"], "kind": verdict.kind, "why": verdict.why, "sure": verdict.sure,
                                  "words": [a["id"], b["id"]], "text": quote(self.words, verdict.first, verdict.last, longest=40)})
             if not verdict.sure:
-                self._flag("cut", self.breath.around(verdict.first, verdict.last), "restore", f"Cut, but check it: {verdict.why}")
+                self._flag_words("cut", verdict, "restore", f"Cut, but check it: {verdict.why}")
         for doubt in self.decision.doubts:
-            self._flag("line", self.breath.around(doubt.first, doubt.last), "cut", doubt.why)
+            self._flag_words("line", doubt, "cut", doubt.why)
         self.flags.sort(key=lambda flag: flag["in"])
         for index, flag in enumerate(self.flags, 1):
             flag["id"] = f"f{index}"
@@ -172,6 +175,10 @@ class _Builder:
     def _flag(self, kind: str, span: Tuple[float, float], offer: str, why: str) -> None:
         self.flags.append({"id": "", "kind": kind, "in": to_frame(span[0], self.fps, self.frames), "out": to_frame(span[1], self.fps, self.frames),
                            "why": why, "offer": offer, "state": "open"})
+
+    def _flag_words(self, kind: str, verdict: Verdict, offer: str, why: str) -> None:
+        self._flag(kind, self.breath.around(verdict.first, verdict.last), offer, why)
+        self.flags[-1]["words"] = [self.words[verdict.first]["id"], self.words[verdict.last]["id"]]
 
     def _flag_unclear(self, start: float, end: float, cut: bool) -> None:
         for a, b in self.unclear:
@@ -281,6 +288,16 @@ def restore_words(clips: Sequence[Clip], breath: Breath, first: int, last: int, 
     return including(clips, to_frame(start, fps, frames), to_frame(end, fps, frames), bridge=round(0.2 * float(fps)))
 
 
+def answer(clips: Sequence[Clip], breath: Breath, flag: Dict[str, Any], state: str, fps: Fraction, frames: int) -> List[Clip]:
+    """The cut after a person answered a flag with 'cut', 'restore' or 'leave'. A flag about words cuts like words do: with a breath left, and no scraps."""
+    if state == "leave":
+        return list(clips)
+    if "words" in flag:
+        ids = [word["id"] for word in breath.words]
+        return (cut_words if state == "cut" else restore_words)(clips, breath, *(ids.index(name) for name in flag["words"]), fps, frames)
+    return (without if state == "cut" else including)(clips, flag["in"], flag["out"])
+
+
 class Timeline:
     """Converts between recording frames and frames of the finished edit."""
 
@@ -328,14 +345,17 @@ class Timeline:
         return [(first, last, start) for first, last, start in found]
 
     def words(self, words: Words, spelling: Optional[Dict[str, str]] = None) -> List[Dict[str, Any]]:
-        """Words that play, with their times in the edit and their corrected spelling. A word plays when its middle does."""
-        rate, found = float(self.fps), []
+        """Words that play, with their times in the edit and their corrected spelling. A word plays when its middle does.
+
+        A sentence starts with a capital, also when a cut or a pause made it start there."""
+        rate, found, spelling = float(self.fps), [], spelling or {}
         for word in words:
             middle = (word["start"] + word["end"]) / 2 * rate
             for clip, start in zip(self.clips, self.starts):
                 if clip["in"] <= middle < clip["out"]:
                     offset = (start - clip["in"]) / rate
-                    found.append({**word, "text": (spelling or {}).get(word["id"], word["text"]),
+                    opens = not found or ends_sentence(found[-1]["text"]) and word["start"] - found[-1]["source"][1] >= 0.3
+                    found.append({**word, "text": spelling[word["id"]] if word["id"] in spelling else capital(word["text"]) if opens else word["text"],
                                   "start": round(max(word["start"], clip["in"] / rate) + offset, 3),
                                   "end": round(min(word["end"], clip["out"] / rate) + offset, 3), "clip": clip["id"],
                                   "source": [word["start"], word["end"]]})

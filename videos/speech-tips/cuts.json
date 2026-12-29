@@ -1,0 +1,246 @@
+{
+ "version": 2,
+ "fps": "25",
+ "frames": 1471,
+ "made": "2026-12-29T09:09:14Z",
+ "clips": [
+  {
+   "id": "c1",
+   "in": 179,
+   "out": 359
+  },
+  {
+   "id": "c2",
+   "in": 507,
+   "out": 671
+  },
+  {
+   "id": "c3",
+   "in": 690,
+   "out": 980
+  },
+  {
+   "id": "c4",
+   "in": 1036,
+   "out": 1386
+  }
+ ],
+ "hook": {
+  "words": [
+   "w0012",
+   "w0017"
+  ],
+  "text": "Never learn a speech by heart.",
+  "note": "",
+  "asked": "Never learn a speech by heart"
+ },
+ "removed": [
+  {
+   "start": 0.0,
+   "end": 7.15,
+   "kind": "dead air",
+   "why": "before the first word",
+   "sure": true
+  },
+  {
+   "start": 1.43,
+   "end": 2.79,
+   "kind": "aside",
+   "why": "talking about the recording: “Okay, is it recording?”",
+   "sure": true,
+   "words": [
+    "w0001",
+    "w0004"
+   ],
+   "text": "Okay, is it recording?"
+  },
+  {
+   "start": 3.0,
+   "end": 3.36,
+   "kind": "aside",
+   "why": "muttered before you start: “Yes.”",
+   "sure": true,
+   "words": [
+    "w0005",
+    "w0005"
+   ],
+   "text": "Yes."
+  },
+  {
+   "start": 5.01,
+   "end": 6.3,
+   "kind": "earlier take",
+   "why": "an earlier take of the same line: “Never learn a speech by heart.”",
+   "sure": true,
+   "words": [
+    "w0006",
+    "w0011"
+   ],
+   "text": "Never learn a speech by heart."
+  },
+  {
+   "start": 14.55,
+   "end": 15.74,
+   "kind": "earlier take",
+   "why": "an earlier take of the same line: “Write down three ideas.”",
+   "sure": true,
+   "words": [
+    "w0031",
+    "w0034"
+   ],
+   "text": "Write down three ideas."
+  },
+  {
+   "start": 16.04,
+   "end": 17.24,
+   "kind": "earlier take",
+   "why": "said before going back to “Write down three ideas.”: “One short sentence for it.”",
+   "sure": false,
+   "words": [
+    "w0035",
+    "w0039"
+   ],
+   "text": "One short sentence for it."
+  },
+  {
+   "start": 18.14,
+   "end": 19.41,
+   "kind": "aside",
+   "why": "talking about the recording: “No, that's too long.”",
+   "sure": true,
+   "words": [
+    "w0040",
+    "w0043"
+   ],
+   "text": "No, that's too long."
+  },
+  {
+   "start": 27.23,
+   "end": 27.44,
+   "kind": "filler",
+   "why": "filler: “Um,”",
+   "sure": true,
+   "words": [
+    "w0063",
+    "w0063"
+   ],
+   "text": "Um,"
+  },
+  {
+   "start": 39.21,
+   "end": 41.42,
+   "kind": "dead air",
+   "why": "2.7 s of silence",
+   "sure": true
+  },
+  {
+   "start": 55.44,
+   "end": 58.84,
+   "kind": "dead air",
+   "why": "after the last word",
+   "sure": true
+  },
+  {
+   "start": 56.27,
+   "end": 57.64,
+   "kind": "aside",
+   "why": "said to the camera at the end: “I think that was it, pet.”",
+   "sure": false,
+   "words": [
+    "w0126",
+    "w0131"
+   ],
+   "text": "I think that was it, pet."
+  }
+ ],
+ "pauses": [
+  {
+   "start": 8.81,
+   "end": 9.53,
+   "after": "w0017"
+  },
+  {
+   "start": 11.92,
+   "end": 13.13,
+   "after": "w0027"
+  },
+  {
+   "start": 22.81,
+   "end": 23.63,
+   "after": "w0050"
+  },
+  {
+   "start": 43.97,
+   "end": 45.3,
+   "after": "w0103"
+  },
+  {
+   "start": 47.47,
+   "end": 48.39,
+   "after": "w0112"
+  }
+ ],
+ "flags": [
+  {
+   "id": "f1",
+   "kind": "cut",
+   "in": 398,
+   "out": 436,
+   "why": "Cut, but check it: said before going back to “Write down three ideas.”: “One short sentence for it.”",
+   "offer": "restore",
+   "state": "open",
+   "words": [
+    "w0035",
+    "w0039"
+   ]
+  },
+  {
+   "id": "f2",
+   "kind": "pause",
+   "in": 884,
+   "out": 917,
+   "why": "1.8 s of silence after “you”. Kept as a pause; tighten it if it drags.",
+   "offer": "cut",
+   "state": "open"
+  },
+  {
+   "id": "f3",
+   "kind": "line",
+   "in": 1037,
+   "out": 1104,
+   "why": "“Your audience never knows what you forgot to say.” and the line after it start the same way. Two takes in other words, or two points?",
+   "offer": "cut",
+   "state": "open",
+   "words": [
+    "w0095",
+    "w0103"
+   ]
+  },
+  {
+   "id": "f4",
+   "kind": "pause",
+   "in": 1268,
+   "out": 1296,
+   "why": "A pause of 1.6 s after “talk”, with a noise in it. Kept; cutting it takes the noise out too.",
+   "offer": "cut",
+   "state": "open"
+  },
+  {
+   "id": "f5",
+   "kind": "cut",
+   "in": 1404,
+   "out": 1446,
+   "why": "Cut, but check it: said to the camera at the end: “I think that was it, pet.”",
+   "offer": "restore",
+   "state": "open",
+   "words": [
+    "w0126",
+    "w0131"
+   ]
+  }
+ ],
+ "spelling": {
+  "w0067": "it"
+ },
+ "approved": null
+}

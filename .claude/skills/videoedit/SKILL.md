@@ -49,7 +49,8 @@ This writes down every word with its timing, then keeps the hook and the last co
 
 The code goes by sound; you can follow the meaning. Read the `▶` lines from top to bottom as a viewer would hear them:
 
-- **It doesn't add up**: a line is there twice, a thought stops halfway, or a sentence leans on one that was cut. Fix it with `ve.py trim short-name --cut w12-w16 --restore w3-w5`.
+- **It doesn't add up**: a line is there twice, also in other words, a thought stops halfway, or a sentence leans on one that was cut. Fix it with `ve.py trim short-name --cut w12-w16 --restore w3-w5`.
+- **It isn't meant for the viewer**: "no, that's too long", a word to someone in the room, "that was it" at the end. The code knows the usual phrases, not every one. Cut the rest the same way.
 - **Misheard words**, mostly names and numbers: `ve.py spell short-name --fix w94=and`. Captions use the correction and the timing stays.
 - **Flags, and joins marked "to check"** are the person's to decide. Leave them open and ask about each in your message, with its time and what is said there.
 
@@ -117,7 +118,7 @@ Lead with what they can look at, then what you need. For a rough cut, something 
 
 > The rough cut is ready: 0:27 out of 0:57. http://127.0.0.1:4747/short-name
 > It opens on "Most people edit their videos backwards" and keeps your last full take of every line.
-> One thing I wasn't sure about: at 0:21 you pause for four seconds before "You don't need a better camera". Keep it or tighten it?
+> One thing I wasn't sure about: at 0:41 and 0:45 you say the same thing in different words. Both are in. Which one do you want, or both?
 > Approve it in the player or tell me here. I'm drawing the storyboard meanwhile.
 
 Talk about lines, beats and times. Word IDs, commands and file formats are for you. Report what didn't work as plainly as what did: missing footage, a join you couldn't clean up, a check you skipped.

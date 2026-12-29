@@ -23,13 +23,14 @@ import { readFileSync } from "node:fs";
 const [cuts, beats] = await Promise.all([import(process.argv[1]), import(process.argv[2])]);
 const { words, sounds, cases, frames, fps } = JSON.parse(readFileSync(0, "utf8"));
 const middle = (a, b) => (Math.max(0, Math.floor(a / 0.01)) + 0.5) * 0.01;     // same answer as a flat level array
-console.log(JSON.stringify(cases.map(({ clips, op, a, b, bridge, plan }) => {
+console.log(JSON.stringify(cases.map(({ clips, op, a, b, bridge, plan, flag, state }) => {
   if (op === "beats") return beats.resolve(plan, words, new cuts.Timeline(clips, fps), { w0001: "Fixed" });
   if (op === "without") return cuts.without(clips, a, b);
   if (op === "including") return cuts.including(clips, a, b, bridge);
   const breath = new cuts.Breath(words, sounds, frames / fps, middle).learn((w) => cuts.wordPlays(clips, w, fps));
   if (op === "cut") return cuts.cutWords(clips, breath, a, b, fps, frames);
   if (op === "restore") return cuts.restoreWords(clips, breath, a, b, fps, frames);
+  if (op === "answer") return cuts.answer(clips, breath, flag, state, fps, frames);
   return new cuts.Timeline(clips, fps).words(words, { w0001: "Fixed" }).map((w) => [w.id, w.text, +w.start.toFixed(2), +w.end.toFixed(2), w.clip]);
 })));
 """
@@ -51,6 +52,23 @@ def random_clips(rng):
 
 
 class Parity(unittest.TestCase):
+    def test_sentences_start_with_a_capital(self):
+        said = [("um,", 0.5), ("the", 1.0), ("first", 1.3), ("time.", 1.6), ("your", 3.0), ("iPhone", 3.3), ("rang.", 3.6), ("iPhone", 5.0), ("users", 5.3), ("at", 5.6), ("9 p.m.", 5.9), ("call", 6.2)]
+        words = [{"id": f"w{n:04d}", "text": text, "start": start, "end": start + 0.25} for n, (text, start) in enumerate(said, 1)]
+        line = " ".join(word["text"] for word in cutlist.Timeline([{"id": "c1", "in": 28, "out": 300}], Fraction(30)).words(words, {"w0009": "users"}))
+        self.assertEqual(line, "The first time. Your iPhone rang. iPhone users at 9 p.m. call")
+
+    def test_cutting_a_questioned_line_leaves_no_scraps(self):
+        said = [("One", 0.5), ("line.", 0.8), ("Your", 3.7), ("audience", 4.0), ("knows.", 4.4), ("Your", 6.1), ("audience", 6.4), ("listens.", 6.8)]
+        words = [{"id": f"w{n:04d}", "text": text, "start": start, "end": start + 0.28} for n, (text, start) in enumerate(said, 1)]
+        clips = [{"id": "c1", "in": 6, "out": 34}, {"id": "c2", "in": 106, "out": 230}]
+        breath = cutlist.Breath(words, [], np.zeros(900, np.float32), 9.0)
+        left = cutlist.answer(clips, breath, {"in": 108, "out": 146, "words": ["w0003", "w0005"]}, "cut", Fraction(30), 270)
+        timeline = cutlist.Timeline(left, Fraction(30))
+        spoken = timeline.words(words)
+        self.assertEqual({word["clip"] for word in spoken}, {clip["id"] for clip in left})          # every clip has words in it
+        self.assertLess(spoken[2]["start"] - spoken[1]["end"], 0.6)                                 # and the pause around the line went too
+
     def test_same_cut_in_the_player_and_on_the_command_line(self):
         rng = random.Random(7)
         words = random_words(rng)
@@ -58,9 +76,11 @@ class Parity(unittest.TestCase):
         level = np.zeros(int(float(FRAMES / FPS) * 100) + 5, np.float32)
         cases, expected = [], []
         for _ in range(3600):
-            clips, op = random_clips(rng), rng.choice(["without", "including", "cut", "restore", "words", "beats"])
+            clips, op = random_clips(rng), rng.choice(["without", "including", "cut", "restore", "answer", "words", "beats"])
             low, high = sorted(rng.sample(range(FRAMES), 2)) if op in ("without", "including") else sorted(rng.choices(range(len(words)), k=2))
-            high = min(high, low + 6) if op in ("cut", "restore") else high
+            high = min(high, low + 6) if op in ("cut", "restore", "answer") else high
+            flag = rng.choice([{"words": [words[low]["id"], words[high]["id"]]}, {"in": low * 9, "out": high * 9 + 30}]) if op == "answer" else None
+            state = rng.choice(["cut", "cut", "restore", "leave"])
             bridge = rng.choice([0, 6])
             breath = cutlist.Breath(words, sounds, level, float(FRAMES / FPS))
             timeline = cutlist.Timeline(clips, FPS)
@@ -71,9 +91,10 @@ class Parity(unittest.TestCase):
                       "including": lambda: cutlist.including(clips, low, high, bridge),
                       "cut": lambda: cutlist.cut_words(clips, breath, low, high, FPS, FRAMES),
                       "restore": lambda: cutlist.restore_words(clips, breath, low, high, FPS, FRAMES),
+                      "answer": lambda: cutlist.answer(clips, breath, flag, state, FPS, FRAMES),
                       "beats": lambda: board.resolve(plan, words, timeline, {"w0001": "Fixed"}),
                       "words": lambda: [[w["id"], w["text"], round(w["start"], 2), round(w["end"], 2), w["clip"]] for w in timeline.words(words, {"w0001": "Fixed"})]}[op]()
-            cases.append({"clips": clips, "op": op, "a": low, "b": high, "bridge": bridge, "plan": plan})
+            cases.append({"clips": clips, "op": op, "a": low, "b": high, "bridge": bridge, "plan": plan, "flag": flag, "state": state})
             expected.append(answer)
         reply = subprocess.run(["node", "--input-type=module", "-e", SCRIPT, (SKILL / "player/js/cuts.js").as_uri(), (SKILL / "player/js/beats.js").as_uri()], capture_output=True,
                                input=json.dumps({"words": words, "sounds": sounds, "cases": cases, "frames": FRAMES, "fps": float(FPS)}), text=True)

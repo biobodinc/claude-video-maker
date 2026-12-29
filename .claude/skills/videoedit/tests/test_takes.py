@@ -88,7 +88,46 @@ class Takes(unittest.TestCase):
         words[1]["sure"] = 0.55
         self.assertEqual(sorted(decide(words).cut), list(range(8)))
 
+    def test_a_take_given_up_halfway_through_a_passage(self):
+        self.check("[Write down three ideas.] |.5| [One short sentence for it.]? |.9| [No, that's too long.] |1| Write down three ideas. |.3| One line each.")
+
+    def test_started_over_from_an_earlier_line(self):
+        self.check("[Hi, I am Sam.] |.5| [Today we bake bread.]? |.5| [You need flour and time.]? |1| [Sorry, let me start over.] |1.2| Hi, I am Sam. |.5| Bread is easy.")
+
+    def test_two_takes_in_other_words_are_flagged(self):
+        self.check("{Your audience never knows what you forgot to say.} |1.3| Your audience has no idea what you left out.")
+
+    # -- talking to the camera, not to the audience
+    def test_a_question_to_the_camera_and_its_answer(self):
+        self.check("[Okay, is it recording?] |.2| [Yes.] |1.6| Never learn a speech by heart.")
+
+    def test_sign_off(self):
+        self.check("Three ideas, three rehearsals, and you are ready. |1.5| [I think that was it.]? |.4| [Cut.]?")
+
+    def test_sign_off_does_not_take_the_line_before(self):
+        self.check("Now add the filter. |.4| Perfect. |1.2| [Okay, cut.]?")
+
+    def test_sign_off_with_a_misheard_word(self):
+        words, _ = parse("Three ideas, three rehearsals, and you are ready. |1.5| I think that was it, pet.")
+        words[-1]["sure"] = 0.6
+        self.assertEqual(sorted(decide(words).cut), list(range(8, 14)))
+
+    def test_that_was_it_could_be_for_the_audience(self):
+        self.check("Now you can bake bread at home. |1.2| {And that's it.}")
+
+    def test_a_real_ending_stays(self):
+        self.check("Now you can bake bread at home. |1.2| I think that's it for today. |.6| See you next week.")
+
     # -- things that must survive
+    def test_a_verdict_for_the_audience_stays(self):
+        self.check("You could write a whole essay. |.6| No, that's too long. |.6| Write one sentence.")
+
+    def test_an_answer_to_a_question_stays(self):
+        self.check("Is your video too long? |.4| Yes. |.6| [Then start] |.8| Then start with the ending.")
+
+    def test_same_two_words_in_a_list_stay_without_a_flag(self):
+        self.check("You can use it on a phone. |1.1| You can also print it out.")
+
     def test_parallel_lines_stay(self):
         self.check("You don't need a better camera. |.45| You don't need better software. |1.1| You need a better order.")
 

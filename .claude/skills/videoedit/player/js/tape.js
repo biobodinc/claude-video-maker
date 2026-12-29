@@ -33,6 +33,12 @@ export class Tape extends EventTarget {
     return Math.max(0, Math.min(this.frames, (x / this.zoom) * this.rate));
   }
 
+  /** A place on the strip, moved in so that `room` pixels on both sides of it can be seen. */
+  inView(x, room) {
+    const { scrollLeft, clientWidth } = this.window;
+    return Math.max(scrollLeft + room, Math.min(scrollLeft + clientWidth - room, x));
+  }
+
   resize() {
     if (!this.window.clientWidth) return;
     const wasFit = !this.zoom || this.zoom <= (this.lastFit ?? 0) + 0.01;
@@ -222,7 +228,7 @@ export class Tape extends EventTarget {
       const clip = this.model.clips.find((c) => c.id === id);
       this.tip.hidden = false;
       this.tip.textContent = this.describeEdge(clip, side);
-      this.tip.style.left = `${this.x(clip[side])}px`;
+      this.tip.style.left = `${this.inView(this.x(clip[side]), this.tip.offsetWidth / 2 + 4)}px`;
     };
     const drop = (e) => {
       handle.removeEventListener("pointermove", move);

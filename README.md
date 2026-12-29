@@ -59,7 +59,7 @@ videos/<name>/                 one folder per video: cut list, storyboard, notes
 .claude/commands/              the /video-edit command
 ```
 
-`videos/demo` is an example made from `raw/demo-recording.mp4`, a drawn presenter with a computer voice. Delete both when you don't need them.
+`videos/demo` and `videos/speech-tips` are examples, made from the two recordings of the same kind in `raw/`: drawn presenters with a computer voice. Delete them when you don't need them.
 
 ## Your files stay yours
 

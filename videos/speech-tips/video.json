@@ -1,0 +1,31 @@
+{
+ "title": "Never learn a speech by heart",
+ "source": {
+  "path": "raw/speech-tips.mp4",
+  "fingerprint": "e9c7af681e8a2c72770ee2295c7999cbd4adc849f744a135635fac26e4bff97e",
+  "bytes": 2132754,
+  "duration": 58.84,
+  "width": 1920,
+  "height": 1080,
+  "fps": "25",
+  "uneven_frames": false,
+  "hdr": false,
+  "video": "h264",
+  "audio": "aac"
+ },
+ "fps": "25",
+ "frames": 1471,
+ "hook": "Never learn a speech by heart",
+ "reference": "",
+ "language": "en",
+ "model": "small.en",
+ "names": "",
+ "pacing": {
+  "keep_up_to": 1.4,
+  "dead_over": 2.2,
+  "opening": 0.25,
+  "ending": 0.7,
+  "least_gap": 0.03
+ },
+ "made": "2026-12-29T09:08:54Z"
+}

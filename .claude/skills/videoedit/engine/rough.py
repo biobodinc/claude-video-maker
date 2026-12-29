@@ -185,8 +185,10 @@ def trim(video: Video, cut_out: Sequence[str] = (), restore: Sequence[str] = (),
         cuts["clips"] = cutlist.cut_words(cuts["clips"], breath, *word_range(words, text), fps, frames)
     for text in restore:
         cuts["clips"] = cutlist.restore_words(cuts["clips"], breath, *word_range(words, text), fps, frames)
-    for answer in flags:
-        _answer(cuts, answer)
+    for text in flags:
+        flag, state = _answer(cuts, text)
+        cuts["clips"] = cutlist.answer(cuts["clips"], breath, flag, state, fps, frames)
+        flag["state"] = state
     cuts["version"] += 1
     video.carry_approval(cuts, "cut", note)
     save_cuts(video, cuts)
@@ -209,17 +211,13 @@ def spell(video: Video, fixes: Sequence[str]) -> Dict[str, Any]:
     return cuts
 
 
-def _answer(cuts: Dict[str, Any], answer: str) -> None:
-    """'f2=cut', 'f2=restore' or 'f2=leave'."""
-    name, _, choice = answer.partition("=")
+def _answer(cuts: Dict[str, Any], text: str) -> Tuple[Dict[str, Any], str]:
+    """'f2=cut', 'f2=restore' or 'f2=leave' as a flag and the answer to it."""
+    name, _, state = text.partition("=")
     flag = next((flag for flag in cuts["flags"] if flag["id"] == name), None)
-    if not flag or choice not in ("cut", "restore", "leave"):
-        raise Problem(f"“{answer}” is not an answer to a flag.", "Write f2=cut, f2=restore or f2=leave.")
-    if choice == "cut":
-        cuts["clips"] = cutlist.without(cuts["clips"], flag["in"], flag["out"])
-    elif choice == "restore":
-        cuts["clips"] = cutlist.including(cuts["clips"], flag["in"], flag["out"])
-    flag["state"] = choice
+    if not flag or state not in ("cut", "restore", "leave"):
+        raise Problem(f"“{text}” is not an answer to a flag.", "Write f2=cut, f2=restore or f2=leave.")
+    return flag, state
 
 
 # ---------------------------------------------------------------- what Claude reads

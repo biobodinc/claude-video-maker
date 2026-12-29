@@ -31,18 +31,27 @@ SMALL_NUMBERS = ("zero one two three four five six seven eight nine ten eleven t
 TENS = {20: "twenty", 30: "thirty", 40: "forty", 50: "fifty", 60: "sixty", 70: "seventy", 80: "eighty", 90: "ninety"}
 
 # Small talk that may surround an aside, but is never proof of one.
-SOFT = r"(?:sorry|okay|ok|no|wait|hold on|hang on|ugh|oops|whoops|shoot|damn|right|alright|all right|yeah|yep|so|and|but|well|actually|please|hmm|um|uh|er|ah)"
+SOFT = r"(?:sorry|okay|ok|no|nope|wait|hold on|hang on|ugh|oops|whoops|shoot|damn|right|alright|all right|yes|yeah|yep|yup|cool|great|perfect|so|and|but|well|actually|please|hmm|um|uh|er|ah)"
 AGAIN = r"(?:again|over again|over|once more|one more time|from the top|from the start|from the beginning|a different way|differently)"
 THING = r"(?:that|this|it|the)?\s*(?:line|one|part|bit|sentence|take|whole thing|intro|hook)?"
 # Talking about the recording. Nobody says these to an audience.
 STRONG = (rf"(?:(?:let me|lemme|ill|im going to|im gonna|i need to|i want to|i have to|can i|i should)\s+(?:just\s+)?(?:do|try|start|redo|restart|retake|rephrase|take|run|go|read)\s*{THING}\s*{AGAIN}?"
           rf"|scratch that|strike that|take (?:two|three|four|five|six|seven)|(?:i|that) (?:messed|screwed) (?:that |it )?up"
-          rf"|that was (?:bad|wrong|terrible|awful|not it|not good)|what was i saying|where was i|is (?:this|it) (?:on|recording)|(?:are )?(?:we|you) (?:rolling|recording))")
+          rf"|that was (?:bad|wrong|terrible|awful|not it|not good)|what was i saying|where was i|is (?:this|it) (?:on|recording)|(?:are )?(?:we|you) (?:rolling|recording)"
+          rf"|testing(?: testing)?(?: one two(?: three)?)?|(?:mic|sound|audio) check|check one two(?: three)?)")
+# Judging the take just given. An audience may hear these as well ("No, that's too long"), so they only count right before a new take.
+VERDICT = (r"(?:(?:thats|that was|that is|its|it was|this is|that (?:sounds|sounded|feels|felt)|that came out|i said (?:that|it))\s+(?:(?:just|way|a bit|a little|kind of|so|all|still|not)\s+)*"
+           r"(?:too )?(?:long|short|fast|slow|loud|quiet|much|complicated|wrong|bad|weird|boring|clunky|awkward|off|right|good|terrible|awful)"
+           r"|(?:way |a bit )?too (?:long|short|fast|slow|loud|quiet|much|complicated)|(?:that|it) didnt work|not like that|i cant (?:talk|speak)(?: today)?|what am i saying|i (?:forgot|lost) my (?:line|words|place))")
 # Could be said to an audience too ("If it fails, try it again").
-WEAK = rf"(?:(?:do|say|try|start|redo|restart|retake|take)(?:ing)?\s*{THING}\s*{AGAIN}|(?:let me|ill) say {THING}\s*{AGAIN}|(?:one|once) more(?: time| take)?|from the top|cut that(?: out| bit| part)?|redo|again|three two one|and action)"
+WEAK = rf"(?:(?:do|say|try|start|redo|restart|retake|take)(?:ing)?\s*{THING}\s*{AGAIN}|(?:let me|ill) say {THING}\s*{AGAIN}|(?:one|once) more(?: time| take)?|from the top|cut that(?: out| bit| part)?|redo|again|three two one|and action|{VERDICT})"
 SOFT_ONLY = re.compile(rf"^(?:{SOFT}\s*)+$")
 STRONG_ONLY = re.compile(rf"^(?:{SOFT}\s*)*{STRONG}(?:\s*(?:{SOFT}|{STRONG}|{WEAK}))*$")
 WEAK_ONLY = re.compile(rf"^(?:{SOFT}\s*)*{WEAK}(?:\s*(?:{SOFT}|{WEAK}))*$")
+# The last thing on a recording, said to the camera and not to the audience.
+SIGN_OFF = re.compile(rf"^(?:{SOFT}\s*)*(?:i (?:think|guess) (?:that was|thats|this was|we) (?:it|all|good|got it|have it)|(?:i think )?(?:we|i) got it|did (?:we|you|i) get (?:it|that)"
+                      rf"|(?:how )?was that(?: (?:good|ok|okay|fine|it))?|cut|and cut|(?:you can )?(?:stop|turn (?:it|that|this) off)(?: the)?(?: recording| camera)?(?: now)?)(?:\s*(?:{SOFT}|cut))*$")
+MAYBE_SIGN_OFF = re.compile(rf"^(?:{SOFT}\s*)*(?:thats|that was|this was|were|we are) (?:it|all|done)$|^(?:{SOFT}\s*)*done$")
 Words = Sequence[Dict[str, Any]]
 
 
@@ -161,6 +170,12 @@ def ends_sentence(text: str) -> bool:
     return bool(re.search(r"[.!?。！？]['\"”’)]*$", text)) and not re.search(r"(\.\.\.|…)['\"”’)]*$", text)
 
 
+def capital(text: str) -> str:
+    """'the' as the first word of a sentence. Names like iPhone stay as they are."""
+    found = re.match(r"""(["'“‘(\[]*)([^\W\d_])(.*)$""", text, re.S)
+    return found[1] + found[2].upper() + found[3] if found and found[3] == found[3].lower() else text
+
+
 def attempts(words: Words, skip: Optional[Dict[int, Any]] = None) -> List[Attempt]:
     found: List[Attempt] = []
     run: List[int] = []
@@ -202,6 +217,7 @@ def decide(words: Words, hook: str = "") -> Decision:
     _find_hook(words, hook, decision)
     _stutters(words, decision)
     _takes(words, decision)
+    _sign_off(words, decision)
     _fillers(words, decision)
     _loose_ends(words, decision)
     if decision.hook is None:
@@ -281,6 +297,7 @@ def _takes(words: Words, decision: Decision) -> None:
     asides = [line for line in lines if line.aside]
     gone: List[Attempt] = []
     retaken: List[Tuple[Attempt, Attempt]] = []
+    passages: List[Tuple[Attempt, List[Attempt]]] = []
 
     for index, line in enumerate(speech):
         for ahead in range(index + 1, min(len(speech), index + 1 + FAR_ATTEMPTS)):
@@ -296,7 +313,9 @@ def _takes(words: Words, decision: Decision) -> None:
             verdict = _compare(words, line, speech[ahead:ahead + 5], cue, adjacent=ahead == index + 1)
             if not verdict:
                 continue
-            if verdict.kind != "doubt" and not _all_retaken(between, gone, speech[ahead:]):
+            if verdict.kind != "doubt" and near and _goes_back(between, later, asides):
+                passages.append((later, between))
+            elif verdict.kind != "doubt" and not _all_retaken(between, gone, speech[ahead:]):
                 # Something new sits between the two: a callback, not a retake, or a line redone out of order.
                 if len(line) >= 4:
                     decision.doubt(line.first, line.last, f"“{quote(words, line.first, line.last)}” comes back {distance:.0f} s later. A second take, or on purpose?")
@@ -309,11 +328,34 @@ def _takes(words: Words, decision: Decision) -> None:
                     gone.append(line)
             break
 
+    for later, between in passages:
+        _drop_the_rest(words, later, [line for line in between if line.first not in decision.cut], decision)
     _abandoned_retries(words, [line for line in speech if line not in gone], decision)
     for aside in asides:
         between_takes = any(before.last < aside.first < after.first for before, after in retaken)
+        before_the_start = not any(line.last < aside.first and line.first not in decision.cut for line in speech)
         if between_takes or aside.aside == "strong":
-            decision.drop(Verdict(aside.first, aside.last, "aside", f"talking about the recording: “{quote(words, aside.first, aside.last)}”", sure=between_takes))
+            decision.drop(Verdict(aside.first, aside.last, "aside", f"talking about the recording: “{quote(words, aside.first, aside.last)}”", sure=between_takes or before_the_start))
+
+
+def _goes_back(between: Sequence[Attempt], later: Attempt, asides: Sequence[Attempt]) -> bool:
+    """'No, that's too long', and then a line from before once more: everything since that line belonged to the old take."""
+    after = between[-1].last if between else later.first
+    cue = next((a for a in asides if after < a.first and a.last < later.first), None)
+    return cue is not None and "say" not in cue.tokens and (cue.aside == "strong" or len(between) <= 2)
+
+
+def _drop_the_rest(words: Words, later: Attempt, lines: Sequence[Attempt], decision: Decision) -> None:
+    """Lines of the old take that were not said again go as well. That loses something, so a person should look."""
+    runs: List[List[Attempt]] = []
+    for line in lines:
+        if runs and line.first == runs[-1][-1].last + 1:
+            runs[-1].append(line)
+        else:
+            runs.append([line])
+    for run in runs:
+        first, last = run[0].first, run[-1].last
+        decision.drop(Verdict(first, last, "earlier take", f"said before going back to “{quote(words, later.first, later.last)}”: “{quote(words, first, last)}”", sure=False))
 
 
 def _all_retaken(between: Sequence[Attempt], gone: Sequence[Attempt], rest: Sequence[Attempt]) -> bool:
@@ -363,6 +405,8 @@ def _compare(words: Words, line: Attempt, ahead: Sequence[Attempt], cue: Optiona
         return Verdict(line.first, line.last, "earlier take", f"an earlier take of the same line: “{said}”", sure=alike >= 0.7)
     if complete and adjacent and len(line) >= 4 and alike >= MAYBE_SAME and (not two_points or line.gap_after >= 1.5):
         return Verdict(line.first, line.last, "doubt", f"“{said}” is close to the line after it. An earlier take, or two points?", sure=False)
+    if complete and adjacent and len(line) >= 4 and line.finished and later.finished and line.gap_after >= 1.0 and likeness(line.tokens, later.tokens) >= 0.4 and _opens_like(line, later):
+        return Verdict(line.first, line.last, "doubt", f"“{said}” and the line after it start the same way. Two takes in other words, or two points?", sure=False)
 
     # A pickup: went back a few words and carried on from there.
     if adjacent and not line.finished:
@@ -373,6 +417,12 @@ def _compare(words: Words, line: Attempt, ahead: Sequence[Attempt], cue: Optiona
                 first = _index_of(words, line, len(line) - size)
                 return Verdict(first, line.last, "false start", f"went back and picked up again from “{quote(words, first, line.last)}”")
     return None
+
+
+def _opens_like(line: Attempt, later: Attempt) -> bool:
+    """The same first two words, and not just 'you can' or 'it is': one of them has to carry meaning."""
+    first_two = list(zip(line.tokens, later.tokens))[:2]
+    return len(first_two) == 2 and all(same(a, b) for a, b in first_two) and any(a not in LITTLE for a, _ in first_two)
 
 
 def _index_of(words: Words, line: Attempt, position: int) -> int:
@@ -399,6 +449,30 @@ def _abandoned_retries(words: Words, lines: Sequence[Attempt], decision: Decisio
                 break
 
 
+def _sign_off(words: Words, decision: Decision) -> None:
+    """'I think that was it. Cut.' at the very end, after a pause."""
+    lines = attempts(words, decision.cut)
+    said = [_as_heard(line) for line in lines]
+    rest = [line.start - before.end for before, line in zip(lines, lines[1:])]     # rest[i] comes before lines[i + 1]
+    first = len(lines)
+    while first > 1 and (SIGN_OFF.match(said[first - 1]) or SOFT_ONLY.match(said[first - 1])):
+        first -= 1
+    while first < len(lines) and rest[first - 1] < 0.8:
+        first += 1
+    if any(SIGN_OFF.match(text) for text in said[first:]):
+        a, b = lines[first].first, lines[-1].last
+        decision.drop(Verdict(a, b, "aside", f"said to the camera at the end: “{quote(words, a, b)}”", sure=False))
+    elif len(lines) > 1 and MAYBE_SIGN_OFF.match(said[-1]) and rest[-1] >= 1.0:
+        a, b = lines[-1].first, lines[-1].last
+        decision.doubt(a, b, f"“{quote(words, a, b)}” is the last thing you say. To your audience, or to the camera?")
+
+
+def _as_heard(line: Attempt) -> str:
+    """What was said, without the last words if those were hardly heard: they may be any word."""
+    sure = max((n for n, certain in enumerate(line.certain, 1) if certain), default=len(line))
+    return " ".join(line.tokens[:sure])
+
+
 def _fillers(words: Words, decision: Decision) -> None:
     """'Um' beside a pause can go without a trace; one inside flowing speech cannot, so it stays."""
     standing = [i for i in range(len(words)) if i not in decision.cut]
@@ -421,9 +495,12 @@ def _loose_ends(words: Words, decision: Decision) -> None:
         said = quote(words, line.first, line.last)
         beside_cut = (line.first - 1) in decision.cut or (line.last + 1) in decision.cut
         following = words[lines[index + 1].first]["text"] if index + 1 < len(lines) else "A"
-        if SOFT_ONLY.match(" ".join(line.tokens)):
-            if beside_cut and min(before, line.gap_after) >= 0.3:
-                decision.drop(Verdict(line.first, line.last, "aside", f"muttered between takes: “{said}”", sure=False))
+        answers = index > 0 and words[lines[index - 1].last]["text"].endswith("?") and before < 1.5
+        if SOFT_ONLY.match(" ".join(line.tokens)) and not answers:
+            apart = before >= (0.3 if (line.first - 1) in decision.cut else PAUSE) and line.gap_after >= 0.3     # said right after a line that stays, it belongs to that line
+            if beside_cut and apart:
+                before_the_start = index == 0 and line.gap_after >= 1.0
+                decision.drop(Verdict(line.first, line.last, "aside", f"muttered {'before you start' if before_the_start else 'between takes'}: “{said}”", sure=before_the_start))
             elif min(before, line.gap_after) >= 1.0:
                 decision.doubt(line.first, line.last, f"“{said}” stands on its own. Part of the video?")
         elif not line.finished and not line.comma and len(line) <= 6 and line.gap_after >= 1.0 and following[:1].isupper():
