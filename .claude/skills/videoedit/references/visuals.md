@@ -49,6 +49,8 @@ ve.py board my-video --drop b4              # the beat before it takes over its 
 - **Land things on the word that names them**, using `at`. A list that appears all at once is read ahead of the voice.
 - **Both shapes come from one plan.** A phrase that is comfortable at 16:9 can be crowded at 9:16, so judge the tall still first.
 
+- **A recording filmed upright** stands in the middle at 16:9, with a blurred copy of the picture around it. Both sides are free there, so headlines, labels and splits work well.
+
 Someone who only wants the cut, without graphics, gets one `talk` beat per paragraph with `"push": "none"`, and `"style": {"motion": {"punch": 1, "push": 0}}` if they don't want any zoom either.
 
 ## The kinds
@@ -100,7 +102,7 @@ Until the file exists the board marks the beat as missing footage, and the perso
 - `file` is the name in `B-roll/`, or part of it when that fits only one file. Videos and pictures both work. Their own sound is not used.
 - `start` is the second to start from. If too little is left, the last frame is held, and the board warns about it.
 - `media_focus` is `[x, y]`, the point that has to stay in view when the picture is cropped. The middle is the default; for the tall shape this often needs setting.
-- `fit": "contain"` shows the whole picture without cropping, for screenshots and slides.
+- `"fit": "contain"` shows the whole picture without cropping, for screenshots and slides.
 - `move`: `in`, `out`, `left`, `right` or `none`.
 
 Look through `B-roll/` before you ask for anything: what is needed may already be there.
@@ -136,7 +138,7 @@ When none of the kinds shows it, write a page fragment into `videos/my-video/`, 
                          "moves": "A line runs from idea to finished video, and a dot lands on each step as you name it."}}
 ```
 
-`moves` is the sentence the person reads on the board. `still` is the second at which the still is taken. The speaker fills the frame underneath. One fragment serves both shapes, so place things by `BEAT.safe`:
+`moves` is the sentence the person reads on the board. `still` is the second at which the still is taken. The speaker is on screen underneath, full frame (filmed upright and shown at 16:9: the middle 864 px). One fragment serves both shapes, so place things by `BEAT.safe`:
 
 ```html
 <style>

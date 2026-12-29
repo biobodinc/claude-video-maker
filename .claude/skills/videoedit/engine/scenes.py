@@ -17,6 +17,7 @@ from .style import contrast, css as style_css
 
 PAGE = SKILL / "scenes"
 Box = Tuple[float, float, float, float]                       # x, y, width, height
+COLUMN = 4 / 5                                                # the narrowest shape a speaker is shown in, as width to height
 
 
 @dataclass(frozen=True)
@@ -91,6 +92,16 @@ class Scene:
     kind: str = ""
 
 
+def home(take: Footage, look: Look) -> Box:
+    """Where the speaker is while nothing else is on screen: the whole frame. An upright recording blown up to fill a wide
+    frame would leave nothing but a face, so there they stand in the middle, with a blurred copy of the picture around them."""
+    shape = take.width / take.height
+    if look.tall or shape >= 1.2:
+        return look.full
+    width = 2 * round(look.height * max(shape, COLUMN) / 2)
+    return (look.width - width) / 2, 0, width, look.height
+
+
 # ---------------------------------------------------------------- the page being built
 
 @dataclass
@@ -141,6 +152,10 @@ class Stage:
     def do(self, name: str, *values: Any) -> None:
         self.script.append(f"{name}({', '.join(json.dumps(round(value, 4) if isinstance(value, float) else value, ensure_ascii=False) for value in values)});")
 
+    @property
+    def home(self) -> Box:
+        return home(self.take, self.look)
+
     def says(self, sentence: str) -> None:
         self.said.append(sentence)
 
@@ -160,11 +175,16 @@ class Stage:
 
     def speaker(self, box: Optional[Box] = None, zoom: float = 1.0, push: Optional[str] = "in", aside_at: Optional[float] = None) -> None:
         """The person talking. The framing steps closer and back at each cut inside the beat, so a jump cut looks meant.
-        With `aside_at` they start full frame and glide to their box at that moment."""
-        full, box = self.look.full, box or self.look.full
+        With `aside_at` they start at home and glide to their box at that moment."""
+        full, box = self.home, box or self.home
+        glides = aside_at is not None and aside_at > 0.05 and not self.instant
+        if full != self.look.full and (glides or box == full):
+            self.picture(Footage("around.png", self.look.width, self.look.height), self.look.full, "around")
+            if glides:
+                self.do("aside", "around", edges(self.look.full), edges(box), {"x": 0, "y": 0, "scale": 1}, aside_at, self.enter)
         fitted, origin = self.picture(self.take, box, "take")
         spans = [(0.0, self.beat.seconds, box, fitted, origin)]
-        if aside_at is not None and aside_at > 0.05 and not self.instant:
+        if glides:
             whole, arrived = place(self.take, full[2], full[3]), aside_at + self.enter
             grow = whole[2] / fitted[2]
             x, y = whole[0] - fitted[0] * grow, whole[1] - fitted[1] * grow
@@ -183,7 +203,7 @@ class Stage:
 
     def face(self, box: Optional[Box] = None, zoom: Optional[float] = None) -> Box:
         """Where the speaker's face is, in frame pixels, at its largest unless told otherwise."""
-        x, y, width, height = box or self.look.full
+        x, y, width, height = box or self.home
         zoom = zoom or self.style["motion"]["punch"]
         px, py, w, h = place(self.take, width, height)
         cx, cy = px + self.take.focus[0] * w, py + self.take.focus[1] * h
@@ -365,8 +385,9 @@ def number_of(value: Any) -> Tuple[float, int]:
 def talk(stage: Stage, visual: Dict[str, Any]) -> None:
     zoom, push = float(visual.get("zoom", 1)), visual.get("push", "in")
     stage.speaker(zoom=zoom, push=push)
+    where = "full frame" if stage.home == stage.look.full else "in front of a blurred copy of the picture"
     closer = ", framed closer" if zoom > 1 else ""
-    stage.says(f"You, full frame{closer}, with a slow push {push}." if push in ("in", "out") else f"You, full frame{closer}. The camera holds still.")
+    stage.says(f"You, {where}{closer}, with a slow push {push}." if push in ("in", "out") else f"You, {where}{closer}. The camera holds still.")
     _label(stage, visual)
 
 

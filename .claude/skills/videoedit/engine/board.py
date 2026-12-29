@@ -10,19 +10,20 @@ import copy
 import math
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from . import cutlist, rough, scenes, style
 from .core import FORMATS, IMAGE_TYPES, VIDEO_TYPES, Problem, Video, alone, clock, digest, fingerprint, load_json, now, save_json, say
 from .doctor import ask_browser
-from .media import from_saved, moving, probe, still
+from .media import from_saved, moving, probe, still, surroundings
 from .takes import ends_sentence
 
 LEAD = 0.12                                                   # seconds a beat starts before its opening word
 EARLY = 0.002                                                 # a reframing lands this much before its frame, so rounding can never make it a frame late
 STILL_SCALE = 0.5
+STILL_BOX = (1920, 1920)                                      # the most a frame grabbed for a still may measure
 GRAB = 2                                                      # raise when frames are taken from footage in another way: every still is then drawn again
-USUAL_FACE = 0.4                                              # height of a talking head, as a share of the picture
+USUAL_FACE = 0.4                                              # height of a talking head, as a share of the shorter side of the picture
 IDEAL, SHORT, TINY, LONGEST = 5.0, 1.8, 1.1, 8.0              # seconds, for the suggested split
 
 
@@ -291,26 +292,27 @@ def find_face(video: Video) -> List[float]:
     """A guess at the face, from what moves in the picture: its middle and its height. A plan can correct it after a look at a still."""
     import numpy as np
     from .core import ffmpeg
-    wide, high = 96, 54
+    wide, high, source = 96, 54, video.meta["source"]
+    height = round(USUAL_FACE * min(1.0, source["width"] / source["height"]), 3)
     raw = np.frombuffer(ffmpeg("-i", rough.light_copy(video), "-vf", f"select='not(mod(n,{max(1, video.meta['frames'] // 60)}))+not(mod(n-3,{max(1, video.meta['frames'] // 60)}))',scale={wide}:{high},format=gray",
                                "-fps_mode", "passthrough", "-f", "rawvideo", "-", what="Looking for the speaker"), np.uint8)
     pictures = raw[: len(raw) // (wide * high) * wide * high].reshape(-1, high, wide).astype(np.float32)
     if len(pictures) < 4:
-        return [0.5, 0.42, USUAL_FACE]
+        return [0.5, 0.42, height]
     moved = np.abs(pictures[1::2][: len(pictures) // 2] - pictures[0::2][: len(pictures) // 2]).clip(0, 60)
     energy = np.median(moved, axis=0) + 0.25 * moved.mean(axis=0)
     energy[energy < np.percentile(energy, 80)] = 0
     if energy.sum() <= 0:
-        return [0.5, 0.42, USUAL_FACE]
+        return [0.5, 0.42, height]
     columns, window = energy.sum(axis=0), round(wide * 0.3)
     running = np.convolve(columns, np.ones(window), "valid")
     at = int(np.argmax(running))                               # the busiest third of the picture; a lamp or a clock elsewhere is ignored
     if running[at] < 0.55 * columns.sum():
-        return [0.5, 0.42, USUAL_FACE]
+        return [0.5, 0.42, height]
     here = energy[:, at:at + window]
     x = float((here.sum(axis=0) * (np.arange(at, at + window) + 0.5)).sum() / here.sum() / wide)
     y = float((here.sum(axis=1) * (np.arange(high) + 0.5)).sum() / here.sum() / high)
-    return [round(x, 3), round(min(0.6, max(0.25, y)), 3), USUAL_FACE]
+    return [round(x, 3), round(min(0.6, max(0.25, y)), 3), height]
 
 
 # ---------------------------------------------------------------- drawing the stills
@@ -368,9 +370,10 @@ def draw(video: Video) -> Dict[str, Any]:
 
 def _draw(video: Video) -> Dict[str, Any]:
     source = wanted(video)
-    easel, pages = Easel(video), video.work / "pages"
+    easel, pages, recording = Easel(video), video.work / "pages", from_saved(video.meta["source"])
     style.put_assets(video.project, pages / "assets", easel.board["style"])
-    shots, grabs, entries, notes = [], {}, {}, drawn(video).get("notes", {})
+    grabs: Dict[Path, Callable[[Path], Any]] = {}
+    shots, entries, notes = [], {}, drawn(video).get("notes", {})
     for place in easel.placed:
         beat, visual, path = easel.beat(place), easel.visual(place["id"]), footage_file(video, easel.beats[place["id"]]["visual"])
         entry = {"line": place["line"], "frames": beat.frames, "missing": missing(video, visual), "advice": _advice(easel, beat, visual, path), "stills": {}, "moves": {}, "settled": {}}
@@ -381,12 +384,15 @@ def _draw(video: Video) -> Dict[str, Any]:
             frame = easel.timeline.to_source(place["from"] + int(scene.settled * float(video.fps)))
             entry["moves"][name] = scene.moves
             entry["advice"] += [line for line in scene.advice if line not in entry["advice"]]
-            files = {"take.jpg": f"take-{frame}-{GRAB}.jpg"}
-            grabs[pages / "assets" / files["take.jpg"]] = (video.source, max(0.0, (frame - 0.5) / float(video.fps)), from_saved(easel.meta["source"]))
+            files, second = {"take.jpg": f"take-{frame}-{GRAB}.jpg"}, (frame - 0.5) / float(video.fps)
+            grabs[pages / "assets" / files["take.jpg"]] = lambda out, at=second: still(video.source, at, out, STILL_BOX, recording)
+            if "assets/around.png" in scene.html:
+                files["around.png"] = f"around-{frame}-{GRAB}.png"
+                grabs[pages / "assets" / files["around.png"]] = lambda out, at=second: surroundings(video.source, at, out, recording)
             if path:
                 moment = min(float(visual.get("start", 0)) + scene.settled, max(0.0, easel.media(path).duration - 0.1)) if shot.endswith("jpg") else 0.0
                 files[shot] = f"media-{digest(GRAB, fingerprint(path), round(moment, 2))}{Path(shot).suffix}"
-                grabs[pages / "assets" / files[shot]] = (path, moment, easel.media(path))
+                grabs[pages / "assets" / files[shot]] = lambda out, path=path, at=moment: still(path, at, out, STILL_BOX, easel.media(path))
             page = scene.html
             for plain, exact in files.items():
                 page = page.replace(f"assets/{plain}", f"assets/{exact}")
@@ -399,7 +405,7 @@ def _draw(video: Video) -> Dict[str, Any]:
         entries[beat.id] = entry
     needed = {path: grab for path, grab in grabs.items() if not path.is_file()} if shots else {}
     with ThreadPoolExecutor(4) as pool:
-        list(pool.map(lambda item: still(item[1][0], item[1][1], item[0], (1920, 1920), item[1][2]), needed.items()))
+        list(pool.map(lambda item: item[1](item[0]), needed.items()))
     (video.work / "board").mkdir(parents=True, exist_ok=True)
     if shots:
         found = ask_browser(video.project, {"task": "stills", "pages": shots, "scale": STILL_SCALE})["notes"]
@@ -410,7 +416,7 @@ def _draw(video: Video) -> Dict[str, Any]:
     result = {"at": now(), "from": source, "beats": entries, "notes": notes}
     save_json(video.work / "board.json", result)
     _tidy(video.work / "board", {name for entry in entries.values() for name in entry["stills"].values()})
-    _tidy(pages / "assets", {path.name for path in grabs}, "take-*", "media-*")
+    _tidy(pages / "assets", {path.name for path in grabs}, "take-*", "around-*", "media-*")
     return result
 
 

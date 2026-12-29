@@ -1,6 +1,6 @@
 """The finished video, frame for frame, on a recording that numbers its own frames.
 
-Slow for a test (about a minute): it runs HyperFrames for real. Needs `ve.py setup` to have been run.
+Slow for a test (about two minutes): it runs HyperFrames for real. Needs `ve.py setup` to have been run.
 """
 import contextlib
 import io
@@ -15,7 +15,7 @@ from pathlib import Path
 import numpy as np
 
 import fixture
-from engine import board, hdr, media, reference, render, review, rough, sync
+from engine import board, hdr, media, reference, render, review, rough, scenes, style, sync
 from engine.core import FORMATS, Problem, Video
 
 TOOLS = fixture.SKILL.parents[2] / ".tools"
@@ -106,12 +106,47 @@ class Colours(unittest.TestCase):
                     with self.subTest(footage=kind, where=where):
                         self.assertTrue((self.off(picture) <= allowed).all(), self.off(picture).round(1))
 
+    def test_a_picture_made_from_hdr_no_longer_says_hdr(self):
+        with tempfile.TemporaryDirectory(prefix="videoedit-") as folder:
+            clip, picture, made = (Path(folder) / name for name in ("clip.mp4", "picture.png", "made.png"))
+            self.film(clip, *self.KINDS["HDR from an iPhone"])
+            subprocess.run(["ffmpeg", "-v", "error", "-i", str(clip), "-frames:v", "1", "-pix_fmt", "rgb48be", str(picture)], check=True)
+            about = media.probe(picture)
+            self.assertEqual(about.hdr, "hlg")
+            for how, make in {"on the board": lambda: media.still(picture, 0, made, (1920, 1920), about), "in the render": lambda: render.conform_image(picture, about, self.HD, made),
+                              "around the speaker": lambda: media.surroundings(clip, 0.2, made, media.probe(clip))}.items():
+                make()
+                self.assertEqual(media.probe(made).hdr, "", how)
+
     def test_a_path_survives_ffmpegs_quoting(self):
         with tempfile.TemporaryDirectory(prefix="videoedit-") as folder:
             odd = Path(folder) / "it's [my], own; 100% \\ folder"
             odd.mkdir()
             shutil.copy(hdr.table("hlg"), odd / "a:b.cube")
             subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=s=32x32:d=0.1", "-vf", f"format=gbrp,lut3d=file={hdr.in_a_filter(odd / 'a:b.cube')}", "-f", "null", "-"], check=True)
+
+
+class Framing(unittest.TestCase):
+    """The whole head stays in the picture, whichever way the phone was held."""
+    def heads(self, width, height, face, name, visual):
+        """Top and bottom of the head at every step of the framing, with the height of the frame as 1."""
+        take, look = scenes.Footage("take.mp4", width, height, (0.5, 0.36), face), scenes.LOOKS[name]
+        beat = scenes.Beat("b1", 120, Fraction(30), [{"id": "w1", "text": "Hello", "start": 0.4, "end": 0.8}], [2.0])
+        for span in scenes.build(beat, visual, style.DEFAULT, name, take, take).takes:
+            (_, y, _, _), (_, top, _, high), (_, origin) = span["box"], span["picture"], span["origin"]
+            for zoom in span["zoom"]:
+                yield [(y + origin + (top + high * (0.36 + side * face / 2) - origin) * zoom) / look.height for side in (-1, 1)]
+
+    def test_the_whole_head_is_in_the_picture(self):
+        for held, size, face in (("upright", (1080, 1920), 0.28), ("upright, 4K", (2160, 3840), 0.28), ("square", (1080, 1080), 0.45), ("sideways", (1920, 1080), 0.45)):
+            for visual in ({"kind": "talk"}, {"kind": "split", "needs": "a camera", "at": "w1"}, {"kind": "title", "text": "Hello"}):
+                for top, bottom in self.heads(*size, face, "long", visual):
+                    with self.subTest(phone=held, visual=visual["kind"]):
+                        self.assertTrue(-0.01 <= top < bottom <= 1.01, (round(top, 2), round(bottom, 2)))
+
+    def test_footage_is_prepared_no_larger_than_it_is_shown(self):
+        take = scenes.Footage("take.mp4", 2160, 3840)
+        self.assertLess(render._shown_size(take, scenes.LOOKS["long"], scenes.home(take, scenes.LOOKS["long"]))[0], 1100)
 
 
 @unittest.skipUnless((TOOLS / "node_modules" / "hyperframes").is_dir(), "HyperFrames is not installed")

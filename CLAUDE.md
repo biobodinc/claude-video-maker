@@ -20,4 +20,4 @@ cd .claude/skills/videoedit/tests
 for test in takes parity review render; do ../../../../.tools/venv/bin/python -B test_$test.py; done
 ```
 
-`test_render.py` takes about a minute; the others take seconds.
+`test_render.py` takes about two minutes; the others take seconds.

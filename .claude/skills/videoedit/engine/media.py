@@ -89,17 +89,19 @@ def tagged_colour(path: Path, media: Media) -> str:
 
 
 # What footage is turned into: the conversion, then the format it is handed on in. A JPEG is read as BT.601 in the full range, whatever it
-# was made from. Video says what it is on its frames, because FFmpeg 9 ignores part of that as an output option.
+# was made from. The others say what they are on their frames: FFmpeg 9 ignores part of that as an output option, and a PNG that still
+# says HDR after the conversion is shown wrong, or refused.
+SRGB = "setparams=color_primaries=bt709:color_trc=iec61966-2-1"
 SHOWN_AS = {
     "video": (":out_color_matrix=bt709:out_range=tv", ["format=yuv420p", "setparams=colorspace=bt709:color_primaries=bt709:color_trc=bt709:range=tv"]),
     "jpeg": (":out_color_matrix=bt601:out_range=pc", ["format=yuvj420p"]),
-    "rgb": ("", ["format=rgb24"]),
+    "rgb": ("", ["format=rgb24", SRGB]),
 }
 
 
 def normal_range(media: Media) -> List[str]:
     """HDR footage looks grey and flat until it is brought to the normal range. Nothing for any other footage."""
-    return ["format=gbrp16le", f"lut3d=file={hdr.in_a_filter(hdr.table(media.hdr))}:interp=tetrahedral"] if media.hdr else []
+    return ["format=gbrp16le", f"lut3d=file={hdr.in_a_filter(hdr.table(media.hdr))}:interp=tetrahedral", SRGB] if media.hdr else []
 
 
 def resized(path: Path, media: Media, size: str, into: str = "video", method: str = "bicubic") -> List[str]:
@@ -209,8 +211,18 @@ def still(source: Path, seconds: float, out: Path, box: Tuple[int, int], media: 
     if not moving(source, media):
         ffmpeg("-y", "-i", source, "-vf", ",".join([*normal_range(media), f"scale={within(*box)}"]), "-frames:v", "1", out, what="Reading a picture")
         return out
-    ffmpeg("-y", "-ss", f"{max(0.0, seconds):.6f}", "-i", source, "-vf", ",".join(resized(source, media, within(*box), "jpeg")),
-           "-frames:v", "1", "-q:v", "3", out, what="Grabbing a frame")
+    return _grab(source, seconds, resized(source, media, within(*box), "jpeg"), out)
+
+
+def surroundings(source: Path, seconds: float, out: Path, media: Media) -> Path:
+    """A blurred, darker copy of one frame, to go around an upright recording in a wide picture. The page enlarges it."""
+    out.parent.mkdir(parents=True, exist_ok=True)
+    wide = resized(source, media, "w=480:h=270:force_original_aspect_ratio=increase", "rgb")
+    return _grab(source, seconds, [*wide, "crop=480:270", "gblur=sigma=45", "colorchannelmixer=rr=0.5:gg=0.5:bb=0.5"], out)
+
+
+def _grab(source: Path, seconds: float, chain: List[str], out: Path) -> Path:
+    ffmpeg("-y", "-ss", f"{max(0.0, seconds):.6f}", "-i", source, "-vf", ",".join(chain), "-frames:v", "1", "-q:v", "3", out, what="Grabbing a frame")
     if not out.is_file():
         raise Problem(f"No frame at {seconds:.2f} s in {source.name}.")
     return out

@@ -26,7 +26,7 @@ from . import board, cutlist, review, scenes, style, sync
 from .core import AUDIO_RATE, FORMATS, Problem, Video, alone, clock, digest, ffmpeg, fingerprint, memory_size, now, run, save_json, say, write_atomic
 from .doctor import HYPERFRAMES, hyperframes_command
 from .joins import FADE
-from .media import Media, count_frames, from_saved, loudness_level, moving, normal_range, resized, steady, stream_sound, wav_header
+from .media import Media, count_frames, from_saved, loudness_level, moving, normal_range, resized, steady, stream_sound, surroundings, wav_header
 
 RECIPE = 2                                 # raise when conforming or rendering changes in a way the keys cannot see
 QUALITY = "looks"                          # HyperFrames' own name for a visually lossless render
@@ -72,17 +72,19 @@ def plan(video: Video, easel: Optional[board.Easel] = None) -> Tuple[board.Easel
         beat, visual = easel.beat(place), easel.visual(place["id"])
         roll, pieces = board.footage_file(video, visual), easel.timeline.pieces(place["from"], place["to"])
         for name in easel.board["formats"]:
-            assets = {}
-            take = easel.take("take.mp4", visual)
-            size = _shown_size(take, name)
+            assets, page = {}, scenes.LOOKS[name]
+            take, first = easel.take("take.mp4", visual), pieces[0][0]
+            size = _shown_size(take, page, scenes.home(take, page))
             assets["take.mp4"] = Asset("take.mp4", digest(RECIPE, _known(source), pieces, size, str(video.fps)),
                                        lambda out, pieces=pieces, size=size: conform_take(video, media, pieces, size, out))
+            assets["around.png"] = Asset("around.png", digest(RECIPE, _known(source), first, str(video.fps)),
+                                         lambda out, first=first: surroundings(source, (first - 0.5) / float(video.fps), out, media))
             picture = None
             if roll:
                 shot = easel.media(roll)
                 file = "media.mp4" if moving(roll, shot) else "media.png"
                 picture = easel.roll(file, roll, visual)
-                assets[file] = _roll_asset(file, roll, shot, _shown_size(picture, name, 1.08), float(visual.get("start", 0)), beat.frames, video.fps)
+                assets[file] = _roll_asset(file, roll, shot, _shown_size(picture, page, page.full, 1.08), float(visual.get("start", 0)), beat.frames, video.fps)
             scene = scenes.build(beat, visual, look, name, take, picture)
             used = tuple(asset for file, asset in assets.items() if f"assets/{file}" in scene.html)
             key = digest(RECIPE, HYPERFRAMES, QUALITY, scene.html, [asset.key for asset in used], shared)
@@ -124,11 +126,10 @@ def _known(path: Path) -> str:
     return _seen[key]
 
 
-def _shown_size(footage: scenes.Footage, name: str, spare: float = 1.2) -> Tuple[int, int]:
+def _shown_size(footage: scenes.Footage, look: scenes.Look, box: scenes.Box, spare: float = 1.2) -> Tuple[int, int]:
     """As large as the page shows it with a little for the zoom, but never larger than it was filmed."""
-    look = FORMATS[name]
-    _, _, width, height = scenes.place(footage, look["width"], look["height"])
-    scale = min(1.0, width * (1.0 if look["height"] > look["width"] else spare) / footage.width)
+    _, _, width, _ = scenes.place(footage, box[2], box[3])
+    scale = min(1.0, width * (1.0 if look.tall else spare) / footage.width)
     return tuple(max(2, 2 * round(side * scale / 2)) for side in (footage.width, footage.height))  # type: ignore[return-value]
 
 
