@@ -29,6 +29,9 @@ def start(project: Project, recording: str, slug: str = "", title: str = "", hoo
     if not media.audio:
         raise Problem(f"{source.name} has no sound, so there is no speech to cut to.")
     clip = project.find_media(reference, project.references, VIDEO_TYPES) if reference else None
+    if language != "en" and model.endswith(".en"):
+        say(f"! The {model} speech model only knows English, so this video uses {model[:-3]}.")
+        model = model[:-3]
     fps = edit_rate(media.fps)
     for folder in (video.work, video.cache, video.out):
         folder.mkdir(parents=True, exist_ok=True)
@@ -185,11 +188,7 @@ def trim(video: Video, cut_out: Sequence[str] = (), restore: Sequence[str] = (),
     for answer in flags:
         _answer(cuts, answer)
     cuts["version"] += 1
-    if cuts["approved"] and not note:
-        cuts["approved"] = None
-        say("! This cut was approved before the change, so it needs approving again.")
-    elif cuts["approved"]:
-        cuts["approved"] = {**cuts["approved"], "version": cuts["version"], "changed_for": note}
+    video.carry_approval(cuts, "cut", note)
     save_cuts(video, cuts)
     return cuts
 

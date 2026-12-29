@@ -40,7 +40,7 @@ html,body{background:var(--ground)}
 .who.row .role{font-size:.62em;padding-left:.5em;padding-right:.6em}
 
 /* missing footage, only ever seen on the storyboard */
-.needed{position:absolute;inset:0;display:grid;align-content:start;justify-items:center;padding-top:24%!important;gap:.5em;text-align:center;background:repeating-linear-gradient(-45deg,#2b2a26 0 28px,#343229 28px 56px);color:#fff;padding:8%}
+.needed{position:absolute;inset:0;display:grid;align-content:start;justify-items:center;padding-top:max(24%,320px)!important;gap:.5em;text-align:center;background:repeating-linear-gradient(-45deg,#2b2a26 0 28px,#343229 28px 56px);color:#fff;padding:8%}
 .needed span{text-wrap:balance}
 .needed b{background:var(--support);color:#1b1600;padding:.2em .5em}
 

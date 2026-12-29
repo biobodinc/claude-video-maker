@@ -75,6 +75,36 @@ class Decisions(unittest.TestCase):
         with self.assertRaises(review.Conflict):
             review.save_cut(self.video, {**self.video.read("cuts"), "base": 0})
 
+    def test_a_change_keeps_a_yes_only_for_a_note_that_exists(self):
+        for stage in ("cut", "board"):
+            review.approve(self.video, stage)
+        with self.assertRaises(Problem):
+            rough.trim(self.video, cut_out=[self.ids[5]], note="n1")
+        with self.assertRaises(Problem):
+            board.save_plan(self.video, {"beats": [{"id": "b1", "visual": {"kind": "talk", "zoom": 1.1}}]}, change=True, note="n1")
+        self.assertEqual((self.video.read("cuts")["version"], self.video.read("storyboard")["version"]), (1, 1))
+        note = review.add_note(self.video, "cut", "Drop that word")["id"]
+        rough.trim(self.video, cut_out=[self.ids[5]], note=note)
+        board.save_plan(self.video, {"beats": [{"id": "b1", "visual": {"kind": "talk", "zoom": 1.1}}]}, change=True, note=note)
+        self.assertTrue(review.approved(self.video, "cut") and review.approved(self.video, "board"))
+
+    # ------------------------------------------------------------ earlier versions
+
+    def test_an_earlier_version_comes_back_as_a_new_one(self):
+        first, board_before = self.video.read("cuts"), self.video.read("storyboard")
+        with quiet():
+            rough.save_cuts(self.video, first)
+            rough.trim(self.video, cut_out=[self.ids[5]])
+            rough.spell(self.video, [f"{self.ids[2]}=Fixed"])
+            review.approve(self.video, "cut")
+            back = review.go_back(self.video, "cut", 1)
+            self.assertEqual((back["version"], back["clips"], back["spelling"], back["approved"]), (4, first["clips"], {self.ids[2]: "Fixed"}, None))
+            board.save_plan(self.video, {}, change=True, drop=["b2"])
+            self.assertEqual(review.go_back(self.video, "board", 1)["beats"], board_before["beats"])
+        self.assertEqual([doc["version"] for doc in review.earlier(self.video, "cut")], [1, 2, 3, 4])
+        with self.assertRaises(Problem):
+            review.go_back(self.video, "cut", 9)
+
     # ------------------------------------------------------------ notes
 
     def test_waiting_ends_with_notes_first_then_the_yes(self):

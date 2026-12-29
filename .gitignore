@@ -8,6 +8,9 @@
 !/raw/demo-recording.mp4
 !/raw/test-clip.mp4
 
+# Where a video's private review page lives
+/videos/*/page.json
+
 # Tools (ve.py setup puts them back)
 /.tools/
 

@@ -161,13 +161,13 @@ function strips(sel, at, d) {
   });
 }
 
-/* Wrap every word in its own <b>, keeping the lines. The marked ones take the accent colour. */
-function splitWords(sel, marked) {
+/* Wrap every word in its own <b>, keeping the lines. The marked ones take a colour of their own. */
+function splitWords(sel, marked, colour) {
   for (const inner of pick(`${sel} .mask > span`)) {
     const words = inner.textContent.split(" ");
     inner.replaceChildren(...words.flatMap((word, i) => [i ? " " : "", Object.assign(document.createElement("b"), { textContent: word })]));
   }
-  pick(`${sel} b`).forEach((word, i) => marked.includes(i) && (word.style.color = "var(--accent)"));
+  pick(`${sel} b`).forEach((word, i) => marked.includes(i) && (word.style.color = colour));
 }
 
 function lightUp(sel, times) {

@@ -43,7 +43,7 @@ class Look:
 
 LOOKS = {
     "long": Look("long", FORMATS["long"]["width"], FORMATS["long"]["height"], (120, 100, 1680, 880), 984, 1200, 52, 44, 0),
-    "short": Look("short", FORMATS["short"]["width"], FORMATS["short"]["height"], (126, 296, 654, 952), 1248, 500, 66, 50, 1060),
+    "short": Look("short", FORMATS["short"]["width"], FORMATS["short"]["height"], (126, 296, 654, 952), 1240, 500, 66, 50, 1060),
 }
 
 
@@ -201,10 +201,12 @@ class Stage:
     def field(self, colour: str, at: float, box: Optional[Box] = None) -> float:
         """A field of colour sweeps over the picture. Returns when type may start to land on it."""
         self.add(f'<div class="at on-{colour}" id="field" style="{css_box(box or self.look.full)}"></div>')
-        if self.instant:
-            return 0.0
-        self.do("wipe", "#field", at, "bottom" if self.look.tall else "left")
-        return at + self.enter * 0.45
+        self.sweep("#field", at)
+        return 0.0 if self.instant else at + self.enter * 0.45
+
+    def sweep(self, name: str, at: float) -> None:
+        if not self.instant:
+            self.do("wipe", name, at, "bottom" if self.look.tall else "left")
 
     def type(self, name: str, text: str, box: Box, most: int, *, kind: str = "head", ink: str = "ground", lines: int = 5, leading: float = 0.96, extra: str = "") -> None:
         """Type as large as its box allows. `ink` names what it stands on: a field, or the way its stressed words take colour."""
@@ -239,13 +241,17 @@ class Stage:
                     words.append(f'<b data-n="{place_in_group}">{html.escape(text.upper() if rules["caps"] else text)}</b>')
                     place_in_group += 1
                 markup += f'<span class="fits">{" ".join(words)}</span>'
-            self.add(f'<div class="cap {rules["look"]}" id="cap{index}" style="bottom:{look.height - bottom:g}px;font-size:{look.caption_size}px">{markup}</div>')
+            self.add(f'<div class="cap {rules["look"]}" id="cap{index}" style="bottom:{look.height - bottom:g}px;font-size:{self.caption_size:g}px">{markup}</div>')
             data.append({"id": f"cap{index}", "start": group["start"], "end": group["end"], "words": [round(word["start"], 3) for word in group["words"]]})
         self.do("captions", data, look.caption_width, self.style["colours"]["support"] if rules["highlight"] else "")
 
     @property
+    def caption_size(self) -> float:
+        return round(self.look.caption_size * self.style["captions"].get("size", 1), 1)
+
+    @property
     def caption_height(self) -> float:
-        return self.look.caption_size * (2.4 if self.look.tall else 1.3)
+        return self.caption_size * (2.4 if self.look.tall else 1.3)
 
     def page(self) -> str:
         colours, _ = style_css(self.style)
@@ -388,11 +394,14 @@ def title(stage: Stage, visual: Dict[str, Any]) -> None:
 def words(stage: Stage, visual: Dict[str, Any]) -> None:
     """The line itself, set large, each word lighting up as it is said."""
     said, marked = stage.beat.words, {number(word) for word in visual.get("stress", [])}
+    over, line = visual.get("over", "ground"), " ".join(tidy(word["text"]) if index + 1 < len(said) else word["text"] for index, word in enumerate(said))
     stage.speaker()
-    stage.field(visual.get("over", "ground"), 0.0)
-    line = " ".join(tidy(word["text"]) if index + 1 < len(said) else word["text"] for index, word in enumerate(said))
-    stage.type("line", line, stage.look.safe, 220 if stage.look.tall else 300, lines=6, leading=1.0)
-    stage.do("splitWords", "#line", [index for index, word in enumerate(said) if number(word["id"]) in marked])
+    stage.field(over, 0.0)
+    stage.add(f'<div class="at" id="sheet" style="{css_box(stage.look.full)}">')      # the waiting words come in with the field, never before it
+    stage.type("line", line, stage.look.safe, 220 if stage.look.tall else 300, ink=over, lines=6, leading=1.0)
+    stage.add("</div>")
+    stage.sweep("#sheet", 0.0)
+    stage.do("splitWords", "#line", [index for index, word in enumerate(said) if number(word["id"]) in marked], "var(--ink)" if over == "accent" else "var(--accent)")
     stage.do("lightUp", "#line b", [round(word["start"], 3) for word in said])
     stage.settle(said[-1]["start"] + 0.2 if said else 0)
     stage.says("Your sentence fills the frame, and each word lights up as you say it.")

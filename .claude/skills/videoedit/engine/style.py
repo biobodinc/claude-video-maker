@@ -32,11 +32,11 @@ DEFAULT: Dict[str, Any] = {
     },
     "colours": {"ground": "#171715", "ink": "#f4f2ea", "accent": "#ff5631", "accent_ink": "#1c0a05", "support": "#ffce3a"},
     "motion": {"enter": 0.5, "leave": 0.28, "ease": "power3.out", "punch": 1.14, "push": 0.04},
-    "captions": {"long": False, "short": True, "words": 4, "look": "outline", "caps": False, "highlight": True},
+    "captions": {"long": False, "short": True, "words": 4, "size": 1.0, "look": "outline", "caps": False, "highlight": True},
     "sound": {"level": -14},                                  # LUFS, as loud as YouTube plays things; null leaves the voice as recorded
 }
 
-LIMITS = {"enter": (0.1, 1.5), "leave": (0.05, 1.0), "punch": (1.0, 1.5), "push": (0.0, 0.2), "words": (1, 8)}
+LIMITS = {"enter": (0.1, 1.5), "leave": (0.05, 1.0), "punch": (1.0, 1.5), "push": (0.0, 0.2), "words": (1, 8), "size": (0.7, 1.5)}
 CAPTION_LOOKS = ("outline", "box", "plain")
 
 
@@ -197,7 +197,7 @@ def in_words(style: Dict[str, Any]) -> Dict[str, str]:
     look = {"outline": "outlined", "box": "in a box", "plain": "plain"}[captions["look"]]
     return {
         "headline": font("headline"), "text": font("text"), "colours": ", ".join(f"{key.replace('_', ' ')} `{value}`" for key, value in style["colours"].items()),
-        "captions": f"On {shown}: up to {captions['words']} words at a time, {look}" + (", with the word being said in the support colour" if captions["highlight"] else "") + (", capitals" if captions["caps"] else "") + ".",
+        "captions": f"On {shown}: up to {captions['words']} words at a time, {look}" + (f", at {captions['size']:.0%} of the usual size" if captions["size"] != 1 else "") + (", with the word being said in the support colour" if captions["highlight"] else "") + (", capitals" if captions["caps"] else "") + ".",
     }
 
 

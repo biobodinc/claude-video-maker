@@ -135,11 +135,7 @@ def save_plan(video: Video, plan: Dict[str, Any], change: bool = False, drop: Se
     _check(video, board, words)
     board["heard"] = {name: [words[order[name]]["text"], words[order[name]]["start"]] for name in sorted(_mentioned(board))}
     board["version"] += 1
-    if board["approved"] and not note:
-        board["approved"] = None
-        say("! This storyboard was approved before the change, so it needs approving again.")
-    elif board["approved"]:
-        board["approved"] = {**board["approved"], "version": board["version"], "changed_for": note}
+    video.carry_approval(board, "storyboard", note)
     video.write("storyboard", board)
     video.keep_history("storyboard", board)
     return board
@@ -354,6 +350,15 @@ class Easel:
         return scenes.Footage(name, media.width, media.height, tuple(visual.get("media_focus", (0.5, 0.5))))  # type: ignore[arg-type]
 
 
+def start_of(video: Video, name: str) -> float:
+    """The second of the edit at which a beat opens."""
+    easel = Easel(video)
+    place = next((place for place in easel.placed if place["id"] == name), None)
+    if not place:
+        raise Problem(f"There is no beat {name} playing.", "Beats: " + ", ".join(place["id"] for place in easel.placed))
+    return float(place["from"] / video.fps)
+
+
 def draw(video: Video) -> Dict[str, Any]:
     """Bring every still up to date with the cut and the board. Only what changed is drawn again."""
     with alone(video.work / "board.lock"):
@@ -367,7 +372,7 @@ def _draw(video: Video) -> Dict[str, Any]:
     shots, grabs, entries, notes = [], {}, {}, drawn(video).get("notes", {})
     for place in easel.placed:
         beat, visual, path = easel.beat(place), easel.visual(place["id"]), footage_file(video, easel.beats[place["id"]]["visual"])
-        entry = {"line": place["line"], "frames": beat.frames, "missing": missing(video, visual), "advice": _advice(easel, beat, visual, path), "stills": {}, "moves": {}}
+        entry = {"line": place["line"], "frames": beat.frames, "missing": missing(video, visual), "advice": _advice(easel, beat, visual, path), "stills": {}, "moves": {}, "settled": {}}
         for name in easel.board["formats"]:
             shot = ("media.jpg" if moving(path, easel.media(path)) else "media.png") if path else ""
             take, media = easel.take("take.jpg", visual), easel.roll(shot, path, visual) if path else None
@@ -385,11 +390,11 @@ def _draw(video: Video) -> Dict[str, Any]:
             for plain, exact in files.items():
                 page = page.replace(f"assets/{plain}", f"assets/{exact}")
             still_name = f"{beat.id}-{name}-{digest(page, scene.settled)}.jpg"
-            entry["stills"][name] = still_name
+            entry["stills"][name], entry["settled"][name] = still_name, scene.settled
+            page_file(video, beat.id, name).write_text(page, encoding="utf-8")
             if not (video.work / "board" / still_name).is_file():
-                (pages / f"{beat.id}-{name}.html").write_text(page, encoding="utf-8")
                 size = FORMATS[name]
-                shots.append({"url": (pages / f"{beat.id}-{name}.html").as_uri(), "out": str(video.work / "board" / still_name), "timeline": f"{beat.id}-{name}", "at": scene.settled, "width": size["width"], "height": size["height"]})
+                shots.append({"url": page_file(video, beat.id, name).as_uri(), "out": str(video.work / "board" / still_name), "timeline": f"{beat.id}-{name}", "at": scene.settled, "width": size["width"], "height": size["height"]})
         entries[beat.id] = entry
     needed = {path: grab for path, grab in grabs.items() if not path.is_file()} if shots else {}
     with ThreadPoolExecutor(4) as pool:
@@ -406,6 +411,11 @@ def _draw(video: Video) -> Dict[str, Any]:
     _tidy(video.work / "board", {name for entry in entries.values() for name in entry["stills"].values()})
     _tidy(pages / "assets", {path.name for path in grabs}, "take-*", "media-*")
     return result
+
+
+def page_file(video: Video, beat: str, name: str) -> Path:
+    """The page a still was drawn from."""
+    return video.work / "pages" / f"{beat}-{name}.html"
 
 
 def _tidy(folder: Path, keep: set, *patterns: str) -> None:

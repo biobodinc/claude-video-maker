@@ -125,6 +125,14 @@ def cmd_board(project: Project, args: argparse.Namespace) -> None:
     say(f"Stills: videos/{video.slug}/work/board/")
 
 
+def cmd_check(project: Project, args: argparse.Namespace) -> int:
+    from . import pagecheck
+    video = Video.open(project, args.video)
+    result = pagecheck.check(video, args.beat)
+    say(pagecheck.describe(video, result))
+    return 1 if result["wrong"] else 0
+
+
 def read_plan(where: str) -> Dict[str, Any]:
     try:
         plan = json.loads(sys.stdin.read() if where == "-" else Path(where).read_text("utf-8"))
@@ -167,7 +175,7 @@ def cmd_style(project: Project, args: argparse.Namespace) -> None:
         return
     video = Video.open(project, args.video) if args.video or list(project.videos.glob("*/video.json")) else None
     saved = video.read("storyboard") if video else None
-    look = saved["style"] if saved else style.starting_style()
+    look = style.fill(saved["style"]) if saved else style.starting_style()
     if args.action == "save":
         if not saved:
             raise Problem("There is no storyboard to take a style from yet.")
@@ -192,10 +200,13 @@ def cmd_style(project: Project, args: argparse.Namespace) -> None:
 def cmd_status(project: Project, args: argparse.Namespace) -> None:
     from . import review
     slugs = [Video.open(project, args.video).slug] if args.video else sorted(path.parent.name for path in project.videos.glob("*/video.json"))
-    if not slugs:
-        say("No videos yet. Put a recording in raw/, then: ve.py new <recording>")
     for slug in slugs:
         say(review.describe_progress(Video(project, slug)))
+    waiting = [] if args.video else project.new_recordings()
+    if waiting:
+        say(f"New in raw/: {', '.join(path.relative_to(project.raw).as_posix() for path in waiting)}. Start with: ve.py new <recording>")
+    elif not slugs:
+        say("No videos yet. Put a recording in raw/, then: ve.py new <recording>")
 
 
 def cmd_smoke(project: Project, args: argparse.Namespace) -> int:
@@ -274,12 +285,28 @@ def cmd_approve(project: Project, args: argparse.Namespace) -> None:
     say(f"✓ Recorded: version {doc['version']} of the {review.STAGES[args.stage]} is approved (“{args.said}”).")
 
 
+def cmd_back(project: Project, args: argparse.Namespace) -> None:
+    """Without --to this only lists what there is."""
+    from . import board, review, rough
+    video = Video.open(project, args.video)
+    if not args.to:
+        return say(review.describe_versions(video, args.stage))
+    doc = review.go_back(video, args.stage, args.to, args.for_note)
+    if args.stage == "cut":
+        say(rough.describe(video))
+        print_joins(rough.check_joins(video))
+    else:
+        say(board.describe(video, board.draw(video)))
+    say(f"✓ Version {args.to} of the {review.STAGES[args.stage]} is back, as version {doc['version']}.")
+
+
 def cmd_notes(project: Project, args: argparse.Namespace) -> None:
-    from . import review
+    from . import board, review
     video = Video.open(project, args.video)
     if args.add:
-        note = review.add_note(video, args.stage, args.add, args.at, args.beat)
-        say(f"✓ Added {note['id']}")
+        at = args.at or (board.start_of(video, args.beat) if args.beat else 0.0)
+        note = review.add_note(video, args.stage, args.add, at, args.beat)
+        say(f"✓ Added {note['id']} at {clock(note['at'])}")
     if args.done or args.answer:
         if args.answer and not args.reply:
             raise Problem("An answer needs words.", 'Use --answer n3 --reply "what you want to tell them"')
@@ -300,7 +327,7 @@ def build_parser() -> argparse.ArgumentParser:
         command = commands.add_parser(name, help=help, description=help)
         command.set_defaults(run=run)
         if video:
-            needed = name in ("wait", "approve", "receive")    # another word follows, so the name cannot be left out
+            needed = name in ("wait", "approve", "receive", "back")    # another word follows, so the name cannot be left out
             command.add_argument("video", nargs=None if needed else "?", help="the video's folder name in videos/" + ("" if needed else " (not needed when there is only one)"))
         return command
 
@@ -342,6 +369,8 @@ def build_parser() -> argparse.ArgumentParser:
     board.add_argument("--change", default="", metavar="FILE", help="only the beats to change, in the same form")
     board.add_argument("--drop", action="append", default=[], metavar="b4", help="take a beat off the board")
     board.add_argument("--for-note", default="", metavar="n3", help="the note that asked for this; keeps an approved storyboard approved")
+    check = add("check", cmd_check, "run HyperFrames' own checks on the storyboard's pages: layout, contrast, safe areas, errors")
+    check.add_argument("--beat", action="append", default=[], metavar="b4", help="only this beat (may be repeated; default: all)")
     add("render", cmd_render, "build both videos from the approved cut and storyboard; only changed beats are rendered again")
 
     font = add("font", cmd_font, "get an open-licensed font by name", video=False)
@@ -372,6 +401,10 @@ def build_parser() -> argparse.ArgumentParser:
     approve = add("approve", cmd_approve, "record an approval the person gave in chat")
     approve.add_argument("stage", choices=("cut", "board", "edit"))
     approve.add_argument("--said", required=True, help="the person's own words")
+    back = add("back", cmd_back, "list the earlier versions of the cut or storyboard, or bring one back")
+    back.add_argument("stage", choices=("cut", "board"))
+    back.add_argument("--to", type=int, default=0, metavar="3", help="the version to bring back")
+    back.add_argument("--for-note", default="", metavar="n3", help="the note that asked for this; keeps an approval")
     notes = add("notes", cmd_notes, "list open notes, add one, or answer one")
     notes.add_argument("--add", default="", metavar="TEXT")
     notes.add_argument("--stage", choices=("cut", "board", "edit"), default="edit")

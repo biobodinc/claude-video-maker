@@ -24,6 +24,7 @@ ENGINE = Path(__file__).resolve().parent
 SKILL = ENGINE.parent
 
 RAW, REFERENCES, BROLL, VIDEOS = "raw", "references", "B-roll", "videos"
+TEST_CLIP = "test-clip.mp4"
 VIDEO_TYPES = {".mp4", ".mov", ".m4v", ".mkv", ".webm", ".avi", ".mts", ".m2ts", ".mpg", ".mpeg", ".wmv", ".flv", ".3gp"}
 IMAGE_TYPES = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".avif", ".bmp"}
 AUDIO_RATE = 48000
@@ -89,6 +90,11 @@ class Project:
     def absolute(self, saved: str) -> Path:
         path = Path(saved)
         return path if path.is_absolute() else self.root / path
+
+    def new_recordings(self) -> List[Path]:
+        """Recordings that no video was made from yet. The clip that came with the project is only for the smoke test."""
+        used = {(load_json(path) or {}).get("source", {}).get("path") for path in self.videos.glob("*/video.json")}
+        return [path for path in sorted(self.raw.rglob("*")) if path.suffix.lower() in VIDEO_TYPES and path.name != TEST_CLIP and self.relative(path) not in used]
 
     def find_media(self, wanted: str, folder: Path, kinds: set) -> Path:
         """Find a file the way a person names it: a path, a file name, or part of one."""
@@ -241,6 +247,17 @@ class Video:
         save_json(folder / f"{name}-v{int(data['version']):04d}.json", data)
         for old in sorted(folder.glob(f"{name}-v*.json"))[:-keep]:
             old.unlink()
+
+    def carry_approval(self, doc: Dict[str, Any], what: str, note: str = "") -> None:
+        """An approval is for the version they saw. A change made for them drops it, unless a note of theirs asked for that change."""
+        noted = [one["id"] for one in self.read("notes", {"notes": []})["notes"]]
+        if note and note not in noted:
+            raise Problem(f"There is no note {note}, so nothing was changed.", "Notes: " + (", ".join(noted) or "none yet") + ". One they gave in chat goes in first: ve.py notes --add \"their words\"")
+        if doc["approved"] and note:
+            doc["approved"] = {**doc["approved"], "version": doc["version"], "changed_for": note}
+        elif doc["approved"]:
+            doc["approved"] = None
+            say(f"! This {what} was approved before the change, so it needs approving again.")
 
     @property
     def meta(self) -> Dict[str, Any]:

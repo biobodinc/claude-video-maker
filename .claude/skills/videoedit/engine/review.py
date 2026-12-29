@@ -87,6 +87,39 @@ def must_be_approved(video: Video, *stages: str) -> None:
                           f"Ask the person to approve it in the player (ve.py open {video.slug}) or in chat.")
 
 
+# ---------------------------------------------------------------- earlier versions
+
+def earlier(video: Video, stage: str) -> List[Dict[str, Any]]:
+    """The kept versions of the rough cut or storyboard, oldest first. The last one is the current one."""
+    return [load_json(path) for path in sorted((video.dir / "history").glob(f"{DOC_OF[stage]}-v*.json"))]
+
+
+def go_back(video: Video, stage: str, version: int, note: str = "") -> Dict[str, Any]:
+    """Make an earlier version the current one. It gets a new number, so what came after it is not lost either."""
+    from . import board
+    with LOCK:
+        current, kept = video.need(DOC_OF[stage], f"There is no {STAGES[stage]} yet."), {doc["version"]: doc for doc in earlier(video, stage)}
+        if version not in kept:
+            raise Problem(f"Version {version} of the {STAGES[stage]} is not kept.", "Kept: " + (", ".join(map(str, kept)) or "none"))
+        doc = {**kept[version], "version": current["version"] + 1, "approved": current["approved"]}
+        video.carry_approval(doc, STAGES[stage], note)
+        if stage == "cut":
+            rough.save_cuts(video, {**doc, "spelling": current["spelling"]})        # corrected words stay corrected
+        else:
+            video.write("storyboard", {**doc, "next": max(doc["next"], current["next"])})
+            board.follow(video)
+            video.keep_history("storyboard", video.read("storyboard"))
+        return video.read(DOC_OF[stage])
+
+
+def describe_versions(video: Video, stage: str) -> str:
+    lines = []
+    for doc in earlier(video, stage):
+        size = f"{clock(rough.timeline_of(video, doc).seconds)} in {len(doc['clips'])} clips" if stage == "cut" else f"{len(doc['beats'])} beats, {doc['style']['name']}"
+        lines.append(f"  {doc['version']}: {size}")
+    return f"Kept versions of the {STAGES[stage]}, the last one is current:\n" + "\n".join(lines) if lines else f"There is no {STAGES[stage]} yet."
+
+
 # ---------------------------------------------------------------- notes
 
 def read_notes(video: Video) -> Dict[str, Any]:
@@ -257,6 +290,8 @@ def describe_progress(video: Video) -> str:
     """Each stage in a line, and the one thing that comes next."""
     from . import board, render
     slug, cuts, plan, made = video.slug, video.read("cuts"), video.read("storyboard"), video.read("render")
+    page = video.read("page", {}).get("url")
+    there = "on their page" if page else f"in the player: ve.py open {slug}"
     lines, following = [f"{slug}: {video.meta['title']} ({clock(video.meta['source']['duration'])} recorded)"], ""
     notes = {stage: len(open_notes(video, stage)) for stage in STAGES}
 
@@ -274,13 +309,13 @@ def describe_progress(video: Video) -> str:
         length = rough.timeline_of(video, cuts).seconds
         joins = video.read("joins") or {}
         stage("cut", f"version {cuts['version']}, {clock(length)}, " + ("approved" if approved(video, "cut") else "waiting for their approval") + (f", {joins['to_check']} joins to check" if joins.get("to_check") else ""),
-              "" if approved(video, "cut") else f"they approve the rough cut in the player: ve.py open {slug}")
+              "" if approved(video, "cut") else f"they approve the rough cut {there}")
     if not plan:
         stage("board", "not made yet", f"plan the storyboard: ve.py beats {slug}" if cuts else "")
     else:
         gone = sum(bool(board.missing(video, beat["visual"])) for beat in plan["beats"])
         stage("board", f"version {plan['version']}, {len(plan['beats'])} beats, " + ("approved" if approved(video, "board") else "waiting for their approval") + (f", {gone} with missing footage" if gone else ""),
-              "" if approved(video, "board") else f"they approve the storyboard in the player: ve.py open {slug}")
+              "" if approved(video, "board") else f"they approve the storyboard {there}")
     if not made:
         stage("edit", "not made yet", f"ve.py render {slug}")
     else:
@@ -288,8 +323,7 @@ def describe_progress(video: Video) -> str:
         old, beats = waiting["differs"], ", ".join(waiting["beats"])
         wrong = sum(report["wrong"] for report in made["sync"].values())
         stage("edit", f"version {made['version']}, " + (f"older than the cut or storyboard ({beats + ' to render again' if beats else 'only joining again'})" if old else "up to date") + (f", {wrong} places out of step" if wrong else ", in step at every cut") + (", approved" if approved(video, "edit") else ""),
-              f"ve.py render {slug}" if old else "" if approved(video, "edit") else f"they watch it in the player: ve.py open {slug}")
-    page = video.read("page", {}).get("url")
+              f"ve.py render {slug}" if old else "" if approved(video, "edit") else f"they watch it {there}")
     if page:
         lines.append(f"  Their page: {page}")
     lines.append(f"  Next: {following}" if following else "  Finished.")
