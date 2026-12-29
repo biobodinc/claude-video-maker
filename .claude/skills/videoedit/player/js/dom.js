@@ -44,6 +44,9 @@ export function clock(seconds) {
   return `${minutes}:${String(Math.floor(rest / 10)).padStart(2, "0")}.${rest % 10}`;
 }
 
+/** A length to read: 27.0 s, or 5:36.9 from a minute on. */
+export const length = (seconds, whole = seconds) => (whole < 60 ? `${seconds.toFixed(1)} s` : clock(seconds));
+
 let toastTimer = 0;
 export function toast(message) {
   const box = document.getElementById("toast");

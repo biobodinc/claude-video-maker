@@ -1,7 +1,7 @@
 /** The storyboard tab: every beat with its line, its stills and what will move, and a run-through of them against the voice. */
 import { KINDS, resolve } from "./beats.js";
 import { Timeline } from "./cuts.js";
-import { clock, el, icon, plural, toast } from "./dom.js";
+import { clock, el, icon, length, plural, toast } from "./dom.js";
 import { Notes } from "./notes.js";
 import { Playback, piecesFrom } from "./playback.js";
 import { Strip } from "./strip.js";
@@ -96,7 +96,7 @@ export class Storyboard {
   showVerdict() {
     const { board, cuts, drawn, reference_pace: pace } = this.app.state, { approved, version } = board;
     const missing = this.placed.filter((place) => this.views.get(place.id).entry?.missing).length, every = this.timeline.seconds / this.placed.length;
-    const facts = el("div.facts", {}, el("p", {}, `${plural(this.placed.length, "beat")} in ${this.timeline.seconds.toFixed(1)} s, so a new picture every ${every.toFixed(1)} s.${pace ? ` Your reference changes every ${pace.median.toFixed(1)} s.` : ""}`),
+    const facts = el("div.facts", {}, el("p", {}, `${plural(this.placed.length, "beat")} in ${length(this.timeline.seconds)}, so a new picture every ${every.toFixed(1)} s.${pace ? ` Your reference changes every ${pace.median.toFixed(1)} s.` : ""}`),
       missing > 0 && el("p", {}, `${plural(missing, "beat")} still ${missing === 1 ? "needs" : "need"} footage.`));
     const next = cuts.approved ? null : el("p", {}, "The rough cut still needs your approval too. ", el("a", { href: "#rough-cut" }, "Go to it"));
     const act = (undo) => this.approve(undo);

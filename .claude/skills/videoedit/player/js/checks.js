@@ -1,5 +1,5 @@
 /** What still needs a person: flagged cuts, the join check, and the approval itself. */
-import { clock, el, icon, plural } from "./dom.js";
+import { clock, el, icon, length, plural } from "./dom.js";
 
 const ANSWERS = { cut: "Cut it", restore: "Put it back", leave: "Leave it" };
 const SETTLED = { cut: "You cut this.", restore: "You put this back.", leave: "You left this as it is." };
@@ -24,7 +24,7 @@ export class Checks extends EventTarget {
   verdict(cuts, clips, open, seconds, whole) {
     const { approved, hook, version } = cuts;
     const facts = el("div.facts", {},
-      el("p", {}, `${seconds.toFixed(1)} s kept of ${whole.toFixed(1)} s, in ${plural(clips.length, "clip")}.`),
+      el("p", {}, `${length(seconds, whole)} kept of ${length(whole)}, in ${plural(clips.length, "clip")}.`),
       hook && el("p.soft", {}, `${hook.asked ? "Hook" : "Hook (the first line)"}: “${hook.text}”${hook.note ? ` ${hook.note}` : ""}`));
     if (approved) {
       return el("div.verdict", {}, el("p.done", {}, icon("tick"), `Rough cut approved (version ${approved.version})`), facts,
