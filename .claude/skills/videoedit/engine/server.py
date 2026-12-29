@@ -280,7 +280,12 @@ def start(project: Project, port: int = PORT) -> Tuple[ThreadingHTTPServer, int]
 def serve(project: Project, video: Optional[Video], port: int, open_browser: bool) -> None:
     import webbrowser
     for one in [video] if video else [Video(project, path.parent.name) for path in project.videos.glob("*/video.json")]:
-        rough.make_ready(one)
+        try:
+            rough.make_ready(one)
+        except Problem as problem:
+            if video:
+                raise
+            say(f"! “{one.slug}” can't play: {problem}\n  {problem.fix}")     # the other videos can
     page = f"/{video.slug}" if video else "/"
     if running(project, port):
         say(f"The player is already open: http://{HOST}:{port}{page}")

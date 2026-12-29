@@ -5,14 +5,15 @@ Record yourself talking, mistakes and all. Claude cuts the recording, plans the 
 ## Put it on your desktop
 
 ```bash
-git clone https://github.com/biobodinc/claude-video-maker ~/Desktop/claude-video-maker
-cd ~/Desktop/claude-video-maker
+cd ~/Desktop
+git clone https://github.com/biobodinc/claude-video-maker
+cd claude-video-maker
 python3 .claude/skills/videoedit/ve.py setup
 ```
 
 Setup looks for FFmpeg, HyperFrames, faster-whisper and Playwright and installs only what is missing. The first time takes a few minutes and up to 2 GB of disk space. You need Python 3.9 or newer. On Windows, write `py -3` instead of `python3`.
 
-To see that everything works, run `python3 .claude/skills/videoedit/ve.py smoke`. It times the words of a test clip, trims a copy, renders a short title and captures a frame.
+To see that everything works, run `python3 .claude/skills/videoedit/ve.py smoke`. It times the words of a test clip, trims a copy, renders a short title and captures a frame. Do this before your first video if you are on a Mac or on Windows: so far it has only been tested on Linux.
 
 ## Make a video
 

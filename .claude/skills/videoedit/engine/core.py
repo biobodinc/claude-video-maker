@@ -215,14 +215,21 @@ class Video:
     def open(cls, project: Project, slug: Optional[str] = None) -> "Video":
         names = [p.parent.name for p in sorted(project.videos.glob("*/video.json"))]
         if slug is None:
-            if len(names) == 1:
-                return cls(project, names[0])
-            raise Problem("Which video?" if names else "No videos yet.",
-                          "Videos: " + ", ".join(names) if names else "Start one: ve.py new <file in raw/>")
+            if len(names) != 1:
+                raise Problem("Which video?" if names else "No videos yet.",
+                              "Videos: " + ", ".join(names) if names else "Start one: ve.py new <file in raw/>")
+            slug = names[0]
         slug = slug.strip("/").split("/")[-1]
         if slug not in names:
             raise Problem(f"There is no video called “{slug}”.", "Videos: " + (", ".join(names) or "none yet"))
-        return cls(project, slug)
+        video = cls(project, slug)
+        video.make_folders()
+        return video
+
+    def make_folders(self) -> None:
+        """Where generated files go. Git doesn't carry these folders, so after a clone they are not there."""
+        for folder in (self.work, self.cache, self.out):
+            folder.mkdir(parents=True, exist_ok=True)
 
     def doc(self, name: str) -> Path:
         if name not in self.DOCS:

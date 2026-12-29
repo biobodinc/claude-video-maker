@@ -6,6 +6,7 @@ file", and picture frame n is the one showing at n / fps, however the camera tim
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 from dataclasses import dataclass
@@ -114,10 +115,11 @@ def make_proxy(source: Path, out: Path, media: Media, fps: Fraction, box: int = 
     """A small copy that seeks instantly. Returns its frame count."""
     chain = [steady(fps), f"scale=w={box}:h={box}:force_original_aspect_ratio=decrease:force_divisible_by=2",
              *colour_filters(media), "format=yuv420p", "setsar=1"]
-    key_every = max(1, round(float(fps) / 2))
+    key_every, unfinished = max(1, round(float(fps) / 2)), out.with_name(f"{out.stem}.part{out.suffix}")
     ffmpeg("-y", "-i", source, "-map", "0:v:0", "-an", "-sn", "-dn", "-vf", ",".join(chain), "-c:v", "libx264", "-preset", "veryfast",
            "-crf", "24", "-g", key_every, "-keyint_min", key_every, "-sc_threshold", "0", "-bf", "0", "-movflags", "+faststart",
-           "-map_metadata", "-1", out, what="Making the preview copy")
+           "-map_metadata", "-1", unfinished, what="Making the preview copy")
+    os.replace(unfinished, out)                                               # so half a copy is never taken for a whole one
     return count_frames(out)
 
 

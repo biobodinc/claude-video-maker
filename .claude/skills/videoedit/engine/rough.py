@@ -1,6 +1,7 @@
 """The rough cut, step by step: bring a recording in, hear it, cut it, check the joins, trim it."""
 from __future__ import annotations
 
+import io
 import re
 from dataclasses import asdict
 from pathlib import Path
@@ -9,7 +10,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 import numpy as np
 
 from . import cutlist, joins
-from .core import VIDEO_TYPES, Problem, Project, Video, clock, fingerprint, frame_time, now, say, slugify, write_atomic
+from .core import VIDEO_TYPES, Problem, Project, Video, alone, clock, fingerprint, frame_time, now, say, slugify, write_atomic
 from .doctor import DEFAULT_MODEL, model_folder
 from .listen import Listener, Room, loudness, transcribe
 from .media import LISTEN_RATE, PLAYER_RATE, as_saved, edit_rate, make_proxy, peaks, probe, read_sound, save_wav
@@ -33,8 +34,7 @@ def start(project: Project, recording: str, slug: str = "", title: str = "", hoo
         say(f"! The {model} speech model only knows English, so this video uses {model[:-3]}.")
         model = model[:-3]
     fps = edit_rate(media.fps)
-    for folder in (video.work, video.cache, video.out):
-        folder.mkdir(parents=True, exist_ok=True)
+    video.make_folders()
     frames = make_proxy(source, video.work / "preview.mp4", media, fps)
     prepare_sound(video, source)
     video.write("video", {
@@ -48,31 +48,48 @@ def start(project: Project, recording: str, slug: str = "", title: str = "", hoo
     return video
 
 
+def light_copy(video: Video) -> Path:
+    """The small copy of the picture, which the player shows and the checks look at. Made again when it is not there, as after a clone or a clean-up."""
+    path = video.work / "preview.mp4"
+    if not path.is_file():
+        with alone(video.work / "light.lock", "The light copy of the recording is being made. Waiting for it."):
+            if not path.is_file():
+                say("Making a light copy of the recording")
+                video.check_original()
+                make_proxy(video.source, path, probe(video.source), video.fps)
+    return path
+
+
+def light_sound(video: Video) -> None:
+    """The same for the sound: what the player plays, its waveform, and the loudness the join check goes by."""
+    def there() -> bool:
+        return all((video.work / name).is_file() for name in ("player.wav", "peaks.bin", "level.npy"))
+    if not there():
+        with alone(video.work / "light.lock"):
+            if not there():
+                prepare_sound(video, video.source)
+
+
 def make_ready(video: Video) -> None:
-    """Rebuild the player's light copies when they are not there, as after a clone or a clean-up."""
-    if not (video.work / "preview.mp4").is_file():
-        say("Making the light copy the player shows")
-        video.check_original()
-        video.work.mkdir(parents=True, exist_ok=True)
-        make_proxy(video.source, video.work / "preview.mp4", probe(video.source), video.fps)
-    if not all((video.work / name).is_file() for name in ("player.wav", "peaks.bin", "level.npy")):
-        prepare_sound(video, video.source)
+    """Everything the player needs besides the documents."""
+    light_copy(video)
+    light_sound(video)
 
 
 def prepare_sound(video: Video, source: Path) -> None:
-    """The light sound files the player and the join check use."""
+    """Write the light copies of the sound."""
     sound = read_sound(source, PLAYER_RATE)
     save_wav(video.work / "player.wav", sound, PLAYER_RATE)
     write_atomic(video.work / "peaks.bin", peaks(sound, PLAYER_RATE).tobytes())
     level = loudness(read_sound(source, LISTEN_RATE))
-    np.save(video.work / "level.npy", level.astype(np.float16))
+    packed = io.BytesIO()
+    np.save(packed, level.astype(np.float16))
+    write_atomic(video.work / "level.npy", packed.getvalue())                 # last, so all of it is there once this is
 
 
 def loudness_of(video: Video) -> np.ndarray:
-    path = video.work / "level.npy"
-    if not path.is_file():
-        prepare_sound(video, video.source)
-    return np.load(path).astype(np.float32)
+    light_sound(video)
+    return np.load(video.work / "level.npy").astype(np.float32)
 
 
 def listener_for(video: Video) -> Listener:

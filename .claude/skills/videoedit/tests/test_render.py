@@ -14,7 +14,7 @@ from pathlib import Path
 
 import fixture
 from engine import board, render, review, rough, sync
-from engine.core import FORMATS, Problem
+from engine.core import FORMATS, Problem, Video
 
 TOOLS = fixture.SKILL.parents[2] / ".tools"
 CLIPS = [(10, 52), (80, 131), (131, 170), (200, 263)]           # the second join only looks like a cut: nothing is missing there
@@ -117,6 +117,20 @@ class Finished(unittest.TestCase):
         with quiet():
             review.save_cut(self.video, {"base": cuts["version"] + 1, "clips": clips})
         self.assertEqual(again(), ["b1"])
+
+    def test_5_what_git_does_not_carry_is_made_again(self):
+        def forget():
+            for folder in (self.video.work, self.video.cache, self.video.out):
+                shutil.rmtree(folder)
+            return Video.open(self.video.project, self.video.slug)
+
+        with quiet():
+            video = forget()
+            self.assertTrue(video.work.is_dir() and video.cache.is_dir() and video.out.is_dir())
+            self.assertEqual(len(board.find_face(video)), 3)                                                 # a first storyboard right after a clone
+            result = render.render(forget())                                                                 # a render right after one
+        self.assertEqual([report["wrong"] for report in result["sync"].values()], [0, 0])
+        self.check_every_frame()
 
 
 if __name__ == "__main__":

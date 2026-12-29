@@ -14,6 +14,8 @@ A line that starts with `✗` says what failed, and the lines under it how to go
 
 `ve.py doctor` checks everything without changing anything. `ve.py setup` can be run as often as you like; it only installs what is missing. FFmpeg and Node come from the system's own package manager, the rest goes into `.tools/` inside the project.
 
+All tests pass on Linux, with FFmpeg 6.1 and Python 3.13 as well as FFmpeg 9.1 and Python 3.9. Nobody has run them on a Mac or on Windows yet. There, start with `ve.py smoke`, and tell the person that you may be the first to find out what is different.
+
 | What you see | What to do |
 |---|---|
 | Nothing can install FFmpeg or Node | The line below names the download page. On a Mac, Homebrew makes both a single command. |
@@ -76,6 +78,7 @@ It takes about three to four times the length of the video on a laptop with four
 ## The player
 
 - **It doesn't open.** `ve.py open` says which address it uses; it takes the next free one if 4747 is busy. Another device can't reach it: it answers only on this computer.
+- **"can't play: the original recording is missing."** It was moved or renamed, or this is another computer: recordings are not in git. It has to go back to the same place in `raw/`. Every other video still opens.
 - **"The cut changed while you were editing."** You and they changed it at the same moment. The player shows your version, and their own is one Undo away. Tell them before you trim something they are working on.
 - **No sound.** Browsers start sound only after a click.
 

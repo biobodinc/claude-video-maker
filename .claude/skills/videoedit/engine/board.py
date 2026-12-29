@@ -291,7 +291,7 @@ def find_face(video: Video) -> List[float]:
     import numpy as np
     from .core import ffmpeg
     wide, high = 96, 54
-    raw = np.frombuffer(ffmpeg("-i", video.work / "preview.mp4", "-vf", f"select='not(mod(n,{max(1, video.meta['frames'] // 60)}))+not(mod(n-3,{max(1, video.meta['frames'] // 60)}))',scale={wide}:{high},format=gray",
+    raw = np.frombuffer(ffmpeg("-i", rough.light_copy(video), "-vf", f"select='not(mod(n,{max(1, video.meta['frames'] // 60)}))+not(mod(n-3,{max(1, video.meta['frames'] // 60)}))',scale={wide}:{high},format=gray",
                                "-fps_mode", "passthrough", "-f", "rawvideo", "-", what="Looking for the speaker"), np.uint8)
     pictures = raw[: len(raw) // (wide * high) * wide * high].reshape(-1, high, wide).astype(np.float32)
     if len(pictures) < 4:

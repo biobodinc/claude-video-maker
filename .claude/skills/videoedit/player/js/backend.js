@@ -28,7 +28,7 @@ class ServerDesk {
 
   async peaks() {
     const reply = await fetch(this.media("work/peaks.bin"));
-    if (!reply.ok) throw new Error("the waveform is missing. Close the player and open it again.");
+    if (!reply.ok) throw new Error("the recording or its light copy is missing. Check that it is still in raw/, then close the player and open it again.");
     return new Uint8Array(await reply.arrayBuffer());
   }
 

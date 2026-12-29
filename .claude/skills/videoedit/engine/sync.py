@@ -16,6 +16,7 @@ import numpy as np
 
 from .core import FORMATS, Problem, Video, ffmpeg, run, tool
 from .media import LISTEN_RATE, read_sound
+from .rough import light_copy
 
 LAGS = range(-2, 3)                        # frames early or late to try
 AROUND = 6                                 # frames looked at either side of a seam
@@ -78,7 +79,7 @@ class _Pictures:
     """Finished frames and recording frames, small and grey, fetched only around the seams."""
 
     def __init__(self, video: Video, easel: Any, clips: Sequence[Any], path: Path) -> None:
-        self.path, self.preview, self.rate, self.timeline = path, video.work / "preview.mp4", float(video.fps), easel.timeline
+        self.path, self.preview, self.rate, self.timeline = path, light_copy(video), float(video.fps), easel.timeline
         look = FORMATS[clips[0].format] if clips else FORMATS["long"]
         self.size = (look["width"] // SHRINK, look["height"] // SHRINK)
         source = easel.meta["source"]
