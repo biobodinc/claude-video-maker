@@ -76,6 +76,7 @@ Good to know:
 - `stat` counts to `number` in a little over a second and then holds. Write the unit in `prefix` or `suffix`: `{"number": 20, "suffix": " min"}`.
 - `compare` draws the bars to scale when both sides have a `value`. Without values both bars are full width, which is right for two words and wrong for two amounts.
 - `label` is a small line on a strip just above the captions. Two to four words.
+- Type on strips (`title`, `lower`, `label`) runs out again just before the next beat. In the last beat it stays, because players stop on the last frame.
 
 ## Options every kind takes
 
@@ -125,7 +126,7 @@ A new storyboard starts from the saved `codevideostyle` if there is one, otherwi
 - **Fonts**: `ve.py font "Archivo Black" --weight 400` fetches any open-licensed family on fontsource.org and prints the lines to put under `"fonts": {"headline": …}` or `"text"`. Add `"caps": true` for capitals.
 - **Motion**: seconds to arrive and leave; `punch` is the step closer at a cut inside a beat, which makes a jump cut look meant; `push` is the slow creep on a held shot.
 - **Captions**: on or off per shape, words at a time, `size` (0.7 to 1.5 times the usual), and `look`: `outline`, `box` or `plain`.
-- **Sound**: the loudness the voice is brought to, in LUFS. −14 is what YouTube plays at; `null` leaves it as recorded.
+- **Sound**: the loudness the voice is brought to, in LUFS. −14 is what YouTube plays at; `null` leaves it as recorded. A voice with very sharp peaks may end up to a decibel or two quieter, because holding the peaks down any further would be heard.
 
 If the reference is close in style, take its colours and type into account and tell the person what you took. `ve.py style card my-video` draws the whole look on one picture.
 

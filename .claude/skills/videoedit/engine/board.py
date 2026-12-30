@@ -66,7 +66,7 @@ def scene_beat(place: Dict[str, Any], words: Sequence[Dict[str, Any]], timeline:
     heard = [{"id": word["id"], "text": word["text"], **{name: round(min(length, max(0.0, moment + shift[word["clip"]])), 3) for name, moment in zip(("start", "end"), word["source"])}}
              for word in timeline.words(words, spelling) if word["id"] in mine]
     joins = [round((begin - place["from"]) / rate - EARLY, 4) for _, _, begin in timeline.runs() if place["from"] < begin < place["to"]]
-    return scenes.Beat(place["id"], place["to"] - place["from"], timeline.fps, heard, joins)
+    return scenes.Beat(place["id"], place["to"] - place["from"], timeline.fps, heard, joins, last=place["to"] == timeline.frames)
 
 
 # ---------------------------------------------------------------- a first split, for whoever plans the visuals

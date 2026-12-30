@@ -56,6 +56,7 @@ class Beat:
     fps: Fraction
     words: List[Dict[str, Any]]                               # id, text, start, end
     joins: List[float]                                        # moments inside the beat where the recording jumps
+    last: bool = False                                        # the video ends with it
 
     @property
     def seconds(self) -> float:
@@ -140,9 +141,10 @@ class Stage:
         self.settled = max(self.settled, moment)
 
     def out(self) -> Optional[float]:
-        """When overlays start leaving, or None when the beat is too short to spend time on it."""
-        start = self.beat.seconds - self.leave - 0.02
-        return round(start, 3) if start > self.settled + 0.5 else None
+        """When overlays start leaving, so that the last frame is clear of them. None when the beat is too short to spend time on it,
+        and at the end of the video: players stop on its last frame."""
+        start = self.beat.seconds - self.leave - 1 / float(self.beat.fps)
+        return round(start, 3) if start > self.settled + 0.5 and not self.beat.last else None
 
     # ------------------------------------------------------------ parts
 

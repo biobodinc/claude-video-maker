@@ -108,7 +108,7 @@ ve.py style save short-name --name "Studio" --said "yes, save it"
 
 ## Showing it
 
-**They are at this computer** (a terminal, the desktop app or an editor on the same machine). Run `ve.py open short-name` in the background and give them the address it prints. It answers only on this computer, saves as they go, and is one player for all three stages. Leave it running.
+**They are at this computer** (a terminal, the desktop app or an editor on the same machine). Run `ve.py open short-name` in the background and give them the address it prints. It answers only on this computer, saves as they go, and is one player for all three stages. It opens on the one that is waiting for them. Leave it running.
 
 **They can't reach this computer.** That is the case in a cloud session (`CLAUDE_CODE_REMOTE` is `true`) or when they are on a phone. Give them the same player as a private page instead, as in [references/review-page.md](references/review-page.md). `ve.py wait` doesn't see that page, so end your turn with what you need from them.
 

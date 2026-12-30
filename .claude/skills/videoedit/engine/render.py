@@ -29,12 +29,14 @@ from .joins import FADE
 from .media import Media, count_frames, from_saved, loudness_level, moving, normal_range, resized, steady, stream_sound, surroundings, wav_header
 
 RECIPE = 2                                 # raise when conforming or rendering changes in a way the keys cannot see
+VOICE = 2                                  # the same for the sound that goes under the clips
 QUALITY = "looks"                          # HyperFrames' own name for a visually lossless render
 MOST_AT_ONCE = 6                           # clips rendered side by side, however large the machine
 PREROLL = 0.5                              # seconds decoded before the first wanted frame
 SPARE = 3                                  # older versions of a clip kept per beat, so taking a change back costs nothing
 PEAK = 0.84                                # -1.5 dBFS
 MOST_GAIN = 20.0                           # dB
+MOST_PUSH = 2.0                            # dB more, to make up for what easing off at the peaks takes back
 BLOCK = 20 * AUDIO_RATE                    # samples of sound worked on at a time
 
 
@@ -111,7 +113,7 @@ def changes(video: Video) -> Dict[str, Any]:
 
 def _recipe(easel: board.Easel, clips: Sequence[Clip]) -> str:
     """The same recipe gives the same videos: these clips in this order, this loudness, these subtitles."""
-    return digest([clip.file for clip in clips], easel.board["style"].get("sound"), subtitles(easel))
+    return digest(VOICE, [clip.file for clip in clips], easel.board["style"].get("sound"), subtitles(easel))
 
 
 _seen: Dict[Tuple[str, int, int], str] = {}
@@ -262,16 +264,27 @@ def programme(video: Video, timeline: cutlist.Timeline, out: Path, level: Option
     """The whole edit's sound, cut from the original in one pass and brought to an even level."""
     plain = out.with_suffix(".plain.wav")
     total = _write_wav(plain, _cut_sound(video, timeline))
-    loudness = loudness_level(plain) if level is not None else None
-    gain = 0.0 if loudness is None or level is None else min(MOST_GAIN, level - loudness)
+    was = loudness_level(plain) if level is not None else None
     if total != round(timeline.frames * AUDIO_RATE / timeline.fps):
         raise Problem("The cut sound is not as long as the cut picture.", "The recording's sound may be damaged. Try: ve.py doctor")
-    if gain:
-        _write_wav(out, _levelled(plain, 10 ** (gain / 20)))
-        plain.unlink()
-    else:
+    if was is None or was == level:
         os.replace(plain, out)
-    return {"file": out.name, "was": loudness, "gain": round(gain, 1), "level": level}
+        return {"file": out.name, "was": was, "now": was, "gain": 0.0, "level": level}
+    gain, now = _to_level(plain, out, was, min(level, was + MOST_GAIN))
+    plain.unlink()
+    return {"file": out.name, "was": was, "now": now, "gain": round(gain, 1), "level": level}
+
+
+def _to_level(plain: Path, out: Path, was: float, level: float) -> Tuple[float, float]:
+    """Bring the sound to this level, measured on the result. Returns the gain it took and the level it reached."""
+    gain, most = level - was, level - was + MOST_PUSH
+    while True:
+        _write_wav(out, _levelled(plain, 10 ** (gain / 20)))
+        now = loudness_level(out) or level
+        more = min(level - now, most - gain)
+        if more < 0.25:
+            return gain, now
+        gain += more
 
 
 def _cut_sound(video: Video, timeline: cutlist.Timeline) -> Iterator[np.ndarray]:
@@ -390,14 +403,16 @@ def _render(video: Video) -> Dict[str, Any]:
     finally:
         progress.close()
     _tidy(video, clips)
-    before = video.read("render") or {}
+    before, recipe = video.read("render") or {}, _recipe(easel, clips)
+    same = before.get("recipe") == recipe                                         # made once more: it keeps its number, their approval and what was new in it
+    new = {beat["id"] for beat in before["beats"] if beat["fresh"]} if same else beats
     result = {
-        "version": before.get("version", 0) + 1, "at": now(), "cut_version": easel.cuts["version"], "board_version": easel.board["version"], "frames": easel.timeline.frames,
-        "recipe": _recipe(easel, clips), "files": files, "subtitles": f"{video.slug}.srt", "sound": level, "took": round(time.monotonic() - began),
+        "version": before.get("version", 0) + (not same), "at": now(), "cut_version": easel.cuts["version"], "board_version": easel.board["version"], "frames": easel.timeline.frames,
+        "recipe": recipe, "files": files, "subtitles": f"{video.slug}.srt", "sound": level, "took": round(time.monotonic() - began), "rendered": len(beats),
         "beats": [{"id": place["id"], "from": place["from"], "to": place["to"], "line": place["line"], "kind": easel.beats[place["id"]]["visual"]["kind"],
-                   "missing": board.missing(video, easel.visual(place["id"])), "fresh": place["id"] in beats,
+                   "missing": board.missing(video, easel.visual(place["id"])), "fresh": place["id"] in new,
                    "clips": {clip.format: clip.file for clip in clips if clip.beat == place["id"]}} for place in easel.placed],
-        "sync": checks, "approved": None,
+        "sync": checks, "approved": before["approved"] if same else None,
     }
     video.write("render", result)
     return result
@@ -413,9 +428,9 @@ def describe(video: Video, result: Dict[str, Any]) -> str:
         lines += [f"    at {clock(seam['at'])}: {seam['note']}" for seam in report["seams"] if not seam["ok"]]
     sound = result["sound"]
     if sound["was"] is not None and abs(sound["gain"]) >= 0.5:
-        lines.append(f"  Voice {'raised' if sound['gain'] > 0 else 'lowered'} by {abs(sound['gain']):.1f} dB, to {sound['was'] + sound['gain']:.0f} LUFS")
+        lines.append(f"  Voice {'raised' if sound['gain'] > 0 else 'lowered'} by {abs(sound['gain']):.1f} dB, to {sound['now']:.0f} LUFS")
     for beat in result["beats"]:
         if beat["missing"]:
             lines.append(f"! {beat['id']} shows you talking for now. Missing: {beat['missing']}")
-    lines.append(f"Rendered {sum(beat['fresh'] for beat in result['beats'])} of {len(result['beats'])} beats in {result['took']} s.")
+    lines.append(f"Rendered {result['rendered']} of {len(result['beats'])} beats in {result['took']} s.")
     return "\n".join(lines)

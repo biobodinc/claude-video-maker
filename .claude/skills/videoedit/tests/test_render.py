@@ -5,6 +5,7 @@ Slow for a test (about two minutes): it runs HyperFrames for real. Needs `ve.py 
 import contextlib
 import io
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -149,6 +150,53 @@ class Framing(unittest.TestCase):
         self.assertLess(render._shown_size(take, scenes.LOOKS["long"], scenes.home(take, scenes.LOOKS["long"]))[0], 1100)
 
 
+class Leaving(unittest.TestCase):
+    """Type on strips leaves with its beat, but not with the video."""
+    def leaves_at(self, visual, **place):
+        take = scenes.Footage("take.mp4", 1920, 1080)
+        beat = scenes.Beat("b1", 120, Fraction(30), [{"id": "w1", "text": "Hello", "start": 0.4, "end": 0.8}], [], **place)
+        found = re.search(r'unwipe\("[^"]+", ([\d.]+)', scenes.build(beat, visual, style.DEFAULT, "long", take, take).html)
+        return float(found[1]) if found else None
+
+    def test_it_is_gone_by_the_last_frame_and_stays_when_the_video_ends(self):
+        for visual in ({"kind": "title", "text": "Hello", "at": "w1"}, {"kind": "lower", "name": "Sam", "at": "w1"}):
+            with self.subTest(visual=visual["kind"]):
+                self.assertAlmostEqual(self.leaves_at(visual) + style.DEFAULT["motion"]["leave"], 119 / 30, places=2)
+                self.assertIsNone(self.leaves_at(visual, last=True))
+
+
+class Level(unittest.TestCase):
+    """The voice comes out as loud as asked, even where its peaks have to be held back."""
+    def level(self, sharpness):
+        """Loudness after one pass; then the gain on top of the plain difference, the loudness reached, and the highest peak."""
+        rate, dice = 48000, np.random.default_rng(3)
+        voice = dice.normal(0, 0.03, (8 * rate, 2)) * (0.6 + 0.4 * np.sin(np.arange(8 * rate) / rate * 9))[:, None]
+        for start in range(0, len(voice) - 480, rate // 9):
+            voice[start:start + 480] *= sharpness                                                            # a hard consonant every 110 ms
+        with tempfile.TemporaryDirectory() as folder:
+            plain, out = Path(folder) / "plain.wav", Path(folder) / "out.wav"
+            render._write_wav(plain, iter([voice.astype(np.float32)]))
+            was = media.loudness_level(plain)
+            render._write_wav(out, render._levelled(plain, 10 ** ((-14 - was) / 20)))
+            once = media.loudness_level(out)
+            gain, now = render._to_level(plain, out, was, -14.0)
+            self.assertAlmostEqual(media.loudness_level(out), now, places=1)
+            return once, gain - (-14 - was), now, np.abs(np.fromfile(out, "<i2", offset=44).astype(int)).max() / 32768
+
+    def test_what_the_peaks_cost_is_made_up_for(self):
+        once, extra, now, peak = self.level(3.2)
+        self.assertLess(once, -14.4)
+        self.assertGreater(extra, 0)
+        self.assertAlmostEqual(now, -14, delta=0.3)
+        self.assertLessEqual(peak, render.PEAK + 0.01)
+
+    def test_a_harsh_voice_is_not_squashed_to_get_there(self):
+        once, extra, now, peak = self.level(6)
+        self.assertAlmostEqual(extra, render.MOST_PUSH, places=5)
+        self.assertTrue(once < now < -14.3, (once, now))
+        self.assertLessEqual(peak, render.PEAK + 0.01)
+
+
 @unittest.skipUnless((TOOLS / "node_modules" / "hyperframes").is_dir(), "HyperFrames is not installed")
 class Finished(unittest.TestCase):
     @classmethod
@@ -214,19 +262,29 @@ class Finished(unittest.TestCase):
                 result = render.render(self.video)
             self.assertEqual([report["wrong"] for report in result["sync"].values()], [0, 0])
             self.check_every_frame()
+            return result
+
+        def rendered():
+            result = again()
+            self.assertEqual(result["rendered"], sum(beat["fresh"] for beat in result["beats"]))
+            self.assertIsNone(result["approved"])                                                            # a new video: they haven't seen it
             return [beat["id"] for beat in result["beats"] if beat["fresh"]]
 
-        self.assertEqual(again(), [])                                                                        # nothing changed: nothing rendered
+        review.approve(self.video, "edit", 1)
+        same = again()                                                                                       # nothing changed: nothing rendered, and it is still the video they approved
+        self.assertEqual((same["rendered"], same["version"], same["approved"]["version"]), (0, 1, 1))
+        self.assertEqual(same["beats"], self.first["beats"])
         cuts = self.video.read("cuts")
         clips = [dict(clip) for clip in cuts["clips"]]
         clips[-1]["out"] -= 9                                                                                # a trim at the very end
         with quiet():
             review.save_cut(self.video, {"base": cuts["version"], "clips": clips})
-        self.assertEqual(again(), ["b3"])
+        self.assertEqual(rendered(), ["b3"])
+        self.assertEqual(self.video.read("render")["version"], 2)
         clips[0]["in"] += 6                                                                                  # and one at the start: every later beat moves, none of them changes
         with quiet():
             review.save_cut(self.video, {"base": cuts["version"] + 1, "clips": clips})
-        self.assertEqual(again(), ["b1"])
+        self.assertEqual(rendered(), ["b1"])
 
     def test_5_what_git_does_not_carry_is_made_again(self):
         def forget():

@@ -22,12 +22,14 @@ const SHAPES = { long: "16:9", short: "9:16" };
 
 class App {
   constructor(desk, state, before) {
-    Object.assign(this, { desk, state, before, views: {}, format: before.format ?? "long" });
+    const first = STEPS.find((step) => step.id === before.step) ?? STEPS.find((step) => !state[step.doc]?.approved) ?? STEPS.at(-1);
+    Object.assign(this, { desk, state, before, first, views: {}, format: before.format ?? "long" });
     this.refresh = this.refresh.bind(this);
     if (state.cuts) this.store = watchSaving(new CutStore(desk, state), desk);
   }
 
-  get step() { return STEPS.find((step) => `#${step.id}` === location.hash) ?? STEPS[0]; }
+  /** The step on screen. Without one in the address, the first that waits for them: they come to look at what is new. */
+  get step() { return STEPS.find((step) => `#${step.id}` === location.hash) ?? this.first; }
   get formats() { return this.state.board?.formats ?? Object.keys(SHAPES); }
   formatName(format) { return SHAPES[format]; }
 
@@ -107,7 +109,7 @@ class App {
 
   /** What a hosted page puts back when a new version of it loads. */
   remember() {
-    return { format: this.format, drafts: Object.fromEntries(Object.entries(this.views).flatMap(([id, one]) => (one.notes?.draft ? [[id, one.notes.draft]] : []))) };
+    return { step: this.step.id, format: this.format, drafts: Object.fromEntries(Object.entries(this.views).flatMap(([id, one]) => (one.notes?.draft ? [[id, one.notes.draft]] : []))) };
   }
 }
 
