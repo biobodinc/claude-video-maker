@@ -22,7 +22,7 @@ from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence, Tupl
 
 import numpy as np
 
-from . import board, cutlist, review, scenes, style, sync
+from . import board, cutlist, review, scenes, style, subtitles, sync
 from .core import AUDIO_RATE, FORMATS, Problem, Video, alone, clock, digest, ffmpeg, fingerprint, memory_size, now, run, save_json, say, write_atomic
 from .doctor import HYPERFRAMES, hyperframes_command
 from .joins import FADE
@@ -113,7 +113,7 @@ def changes(video: Video) -> Dict[str, Any]:
 
 def _recipe(easel: board.Easel, clips: Sequence[Clip]) -> str:
     """The same recipe gives the same videos: these clips in this order, this loudness, these subtitles."""
-    return digest(VOICE, [clip.file for clip in clips], easel.board["style"].get("sound"), subtitles(easel))
+    return digest(VOICE, [clip.file for clip in clips], easel.board["style"].get("sound"), _srt(easel))
 
 
 _seen: Dict[Tuple[str, int, int], str] = {}
@@ -357,15 +357,8 @@ def join(video: Video, clips: Sequence[Clip], sound: Path, out: Path) -> None:
     os.replace(fresh, out)
 
 
-def subtitles(easel: board.Easel) -> str:
-    """The whole edit as an .srt file, for the sites that take one."""
-    words = easel.timeline.words(easel.words, easel.cuts["spelling"])
-    stamp = lambda seconds: "{:02d}:{:02d}:{:02d},{:03d}".format(int(seconds // 3600), int(seconds // 60 % 60), int(seconds % 60), int(round(seconds % 1 * 1000)) % 1000)
-    blocks = []
-    for group in scenes.caption_groups(words, 8, easel.timeline.seconds):
-        lines = [" ".join(word["text"] for word in line) for line in scenes.caption_lines(group["words"], 2 if sum(len(word["text"]) + 1 for word in group["words"]) > 42 else 1)]
-        blocks.append(f"{len(blocks) + 1}\n{stamp(group['start'])} --> {stamp(group['end'])}\n" + "\n".join(lines) + "\n")
-    return "\n".join(blocks)
+def _srt(easel: board.Easel) -> str:
+    return subtitles.srt(easel.timeline.words(easel.words, easel.cuts["spelling"]), easel.timeline.seconds)
 
 
 # ---------------------------------------------------------------- the whole step
@@ -397,7 +390,7 @@ def _render(video: Video) -> Dict[str, Any]:
             out = video.out / f"{video.slug}-{name}.mp4"
             join(video, [clip for clip in clips if clip.format == name], sound, out)
             files[name] = {"file": out.name, "bytes": out.stat().st_size, "width": FORMATS[name]["width"], "height": FORMATS[name]["height"]}
-        write_atomic(video.out / f"{video.slug}.srt", subtitles(easel).encode("utf-8"))
+        write_atomic(video.out / f"{video.slug}.srt", _srt(easel).encode("utf-8"))
         progress.tell("Checking the sync at every cut")
         checks = {name: sync.check(video, easel, [clip for clip in clips if clip.format == name], video.out / files[name]["file"], level) for name in files}
     finally:

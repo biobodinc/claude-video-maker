@@ -16,7 +16,7 @@ from pathlib import Path
 import numpy as np
 
 import fixture
-from engine import board, hdr, media, reference, render, review, rough, scenes, style, sync
+from engine import board, hdr, media, reference, render, review, rough, scenes, style, subtitles, sync
 from engine.core import FORMATS, Problem, Video
 
 TOOLS = fixture.SKILL.parents[2] / ".tools"
@@ -195,6 +195,48 @@ class Level(unittest.TestCase):
         self.assertAlmostEqual(extra, render.MOST_PUSH, places=5)
         self.assertTrue(once < now < -14.3, (once, now))
         self.assertLessEqual(peak, render.PEAK + 0.01)
+
+
+class Subtitles(unittest.TestCase):
+    """The .srt file: whole sentences on one or two lines."""
+    def read(self, text, word=0.25):
+        """Texts of the subtitles for this speech. `/` is a pause of a second."""
+        words, at = [], 0.5
+        for one in text.split():
+            if one == "/":
+                at += 1.0
+                continue
+            words.append({"text": one, "start": round(at, 3), "end": round(at + word, 3)})
+            at += word + 0.05
+        found = [block.split("\n", 2)[1:] for block in subtitles.srt(words, at + 2).strip().split("\n\n")]
+        times = [[sum(float(part) * unit for part, unit in zip(moment.replace(",", ".").split(":"), (3600, 60, 1))) for moment in line.split(" --> ")] for line, _ in found]
+        shown = [lines for _, lines in found]
+        self.assertEqual(" ".join(shown).split(), [one["text"] for one in words])                             # every word, in order
+        self.assertTrue(all(len(line) <= 42 for lines in shown for line in lines.split("\n")) and all(lines.count("\n") < 2 for lines in shown), shown)
+        self.assertTrue(all(begin < end for begin, end in times) and all(a[1] <= b[0] + 1e-6 for a, b in zip(times, times[1:])), times)
+        return shown
+
+    def test_a_sentence_at_a_time(self):
+        self.assertEqual(self.read("First, cut the dead air. Second, keep the last good take of every line."),
+                         ["First, cut the dead air.", "Second, keep the last good take\nof every line."])
+
+    def test_lines_break_between_phrases(self):
+        self.assertEqual(self.read("Your hands will want to move it, and you have to say no."), ["Your hands will want to move it,\nand you have to say no."])
+        self.assertEqual(self.read("Keep a damp cloth under your new cutting board."), ["Keep a damp cloth\nunder your new cutting board."])
+
+    def test_a_pause_keeps_what_comes_after_it(self):
+        self.assertEqual(self.read("Do it in that order, / and it takes 20 minutes."), ["Do it in that order,", "and it takes 20 minutes."])
+
+    def test_nothing_flashes_by(self):
+        self.assertEqual(self.read("Put the phone down. Seriously. Put the phone down again."), ["Put the phone down. Seriously.", "Put the phone down again."])
+
+    def test_a_long_sentence_is_parted(self):
+        shown = self.read("I keep a sticky note on my stove with a number on it, because the dial only tells you how fast the energy goes in and never how hot the pan really is.")
+        self.assertEqual(shown, ["I keep a sticky note\non my stove with a number on it,", "because the dial only tells you\nhow fast the energy goes in", "and never how hot the pan really is."])
+        self.read("word " * 80, 0.1)
+
+    def test_a_moment_just_before_the_full_minute(self):
+        self.assertEqual(subtitles._stamp(59.9996), "00:01:00,000")
 
 
 @unittest.skipUnless((TOOLS / "node_modules" / "hyperframes").is_dir(), "HyperFrames is not installed")
