@@ -1,0 +1,46 @@
+{
+ "name": "Desk",
+ "fonts": {
+  "headline": {
+   "caps": true,
+   "files": [
+    "big-shoulders-display-latin-900-normal.woff2",
+    "big-shoulders-display-latin-ext-900-normal.woff2"
+   ],
+   "family": "Big Shoulders Display",
+   "weight": 900
+  },
+  "text": {
+   "caps": false,
+   "files": [
+    "schibsted-grotesk-latin-700-normal.woff2",
+    "schibsted-grotesk-latin-ext-700-normal.woff2"
+   ],
+   "family": "Schibsted Grotesk",
+   "weight": 700
+  }
+ },
+ "colours": {
+  "ground": "#171715",
+  "ink": "#f4f2ea",
+  "accent": "#ff5631",
+  "accent_ink": "#1c0a05",
+  "support": "#ffce3a"
+ },
+ "motion": {
+  "enter": 0.5,
+  "leave": 0.28,
+  "ease": "power3.out",
+  "punch": 1.14,
+  "push": 0.04
+ },
+ "captions": {
+  "long": false,
+  "short": true,
+  "words": 4,
+  "size": 1.0,
+  "look": "outline",
+  "caps": false,
+  "highlight": true
+ }
+}

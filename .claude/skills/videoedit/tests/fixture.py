@@ -12,12 +12,13 @@ import numpy as np
 
 SKILL = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SKILL))
-from engine import cutlist, rough  # noqa: E402
+from engine import cutlist, rough, style  # noqa: E402
 from engine.core import Project, Video  # noqa: E402
 
 WIDTH, HEIGHT, CELL, SIDE = 1280, 720, 72, 4                    # a 4 x 4 grid of blocks in the middle, inside the tall crop too
 BITS = SIDE * SIDE - 2                                          # two blocks are fixed: one white, one black
 RATE = 48000
+style.SAVED = SKILL / "tests" / "nothing-saved"                # tests start from the built-in look, whatever look the person has saved
 
 
 def pattern(number):

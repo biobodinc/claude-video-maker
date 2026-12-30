@@ -57,6 +57,7 @@ Drag the edge of a clip on the waveform to move a cut. Everything saves as you g
 raw/  references/  B-roll/     your footage, only ever read
 videos/<name>/                 one folder per video: cut list, storyboard, notes, finished files
 .claude/skills/videoedit/      the workflow Claude follows, with the player and the renderer
+.claude/skills/codevideostyle/ the look new videos start from
 .claude/commands/              the /video-edit command
 ```
 

@@ -21,6 +21,7 @@ from .core import SKILL, Problem, Project, load_json, now, run, save_json, write
 FONTS = SKILL / "scenes" / "fonts"
 GSAP = Path("dist") / "vendor" / "npm" / "gsap@3.15.0" / "dist" / "gsap.min.js"      # inside the HyperFrames package
 SAVED = SKILL.parent / "codevideostyle"
+KEPT = ("fonts", "colours", "motion", "captions")                                      # what the person is asked about, and all that is saved
 
 DEFAULT: Dict[str, Any] = {
     "name": "Desk",
@@ -66,6 +67,13 @@ def font_file(name: str) -> Path:
         if (folder / name).is_file():
             return folder / name
     raise Problem(f"The font file {name} is missing.", f"Put it in {SAVED / 'fonts'}.")
+
+
+def licence(name: str) -> List[Path]:
+    """The text that has to go wherever this font file goes. A font the person added by hand may have none."""
+    if any(name in font["files"] for font in DEFAULT["fonts"].values()):
+        return [FONTS / "OFL.txt"]                                                      # the two shipped fonts share one, a fetched font brings its own
+    return [folder / f"{name.split('-latin')[0]}-LICENSE.txt" for folder in (SAVED / "fonts", FONTS) if (folder / f"{name.split('-latin')[0]}-LICENSE.txt").is_file()][:1]
 
 
 def check(style: Dict[str, Any]) -> List[str]:
@@ -161,7 +169,7 @@ def fetch_font(family: str, weight: int = 700) -> Dict[str, Any]:
 
 GUIDE = """---
 name: codevideostyle
-description: The saved look for videos made in this project ({name}) with its fonts, colours, motion and captions. Use it whenever a video, title, caption, thumbnail or other on-screen graphic is made or restyled here, even if nobody mentions a style. The videoedit skill picks it up by itself for every new storyboard.
+description: The saved look for videos made in this project, with its fonts, colours, motion and captions. Use it whenever a video, title, caption, thumbnail or other on-screen graphic is made or restyled here, even if nobody mentions a style. The videoedit skill picks it up by itself for every new storyboard.
 ---
 
 # codevideostyle: {name}
@@ -180,7 +188,7 @@ Saved {date} from `videos/{slug}`.
 
 - **A new video with videoedit**: nothing to do. New storyboards start from `style.json` next to this file.
 - **A video that already has a storyboard**: `python3 .claude/skills/videoedit/ve.py style use <video>`. Its storyboard then needs approving again, because every still changes.
-- **Any other graphic**: read `style.json` for the exact values and take the font files from `fonts/`.
+- **Any other graphic**: read `style.json` for the exact values and take the font files from `fonts/`. Their licence goes wherever they go.
 
 ## Changing it
 
@@ -203,9 +211,9 @@ def in_words(style: Dict[str, Any]) -> Dict[str, str]:
 
 def keep(style: Dict[str, Any], slug: str, name: str = "") -> Path:
     """Write the codevideostyle skill: the values, the fonts themselves, and a page that says when to use them."""
-    style = {**copy.deepcopy(style), **({"name": name} if name else {})}
+    style = {"name": name or style["name"], **{part: copy.deepcopy(style[part]) for part in KEPT}}
     check(style)
-    before = {file: font_file(file).read_bytes() for font in style["fonts"].values() for file in font["files"]}         # read first: they may come from the folder about to change
+    before = {path.name: path.read_bytes() for font in style["fonts"].values() for file in font["files"] for path in (font_file(file), *licence(file))}         # read first: they may come from the folder about to change
     shutil.rmtree(SAVED / "fonts", ignore_errors=True)
     for file, data in before.items():
         write_atomic(SAVED / "fonts" / file, data)

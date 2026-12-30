@@ -1,17 +1,20 @@
-"""What a person decides, and what happens to it: approvals, notes, the hosted page, and hearing a recording again."""
+"""What a person decides, and what happens to it: approvals, notes, the hosted page, hearing a recording again, and keeping a look."""
 import contextlib
 import copy
 import io
 import shutil
 import tempfile
 import unittest
+from pathlib import Path
+from unittest import mock
 
 import fixture
-from engine import board, pack, review, rough
+from engine import board, pack, review, rough, style
 from engine.core import Problem
 
 CLIPS = [(10, 52), (80, 131), (131, 170), (200, 263)]
 PLAIN = {"kind": "talk", "zoom": 1.0, "push": "none"}
+LOOK = style.fill({"name": "Studio: dark", "colours": {"accent": "#3b6cff", "accent_ink": "#ffffff"}, "motion": {"enter": 0.3}, "captions": {"words": 2, "look": "box"}, "sound": {"level": None}})
 
 
 def quiet():
@@ -199,6 +202,55 @@ class Decisions(unittest.TestCase):
         now = {word["id"]: word["text"] for word in again}
         self.assertEqual(meant(self.video.read("storyboard"), now), before)
         self.assertEqual({now[name]: text for name, text in self.video.read("cuts")["spelling"].items()}, {names[self.ids[1]]: "Fixed", names[self.ids[7]]: "Too"})
+
+
+class KeptLook(unittest.TestCase):
+    """The codevideostyle skill holds the look they said yes to, and every new video starts from it."""
+
+    def setUp(self):
+        folder = tempfile.mkdtemp(prefix="videoedit-")
+        self.addCleanup(shutil.rmtree, folder, ignore_errors=True)
+        elsewhere = mock.patch.object(style, "SAVED", Path(folder) / "codevideostyle")
+        elsewhere.start()
+        self.addCleanup(elsewhere.stop)
+
+    def fonts(self):
+        return {path.name for path in (style.SAVED / "fonts").iterdir()}
+
+    def test_new_videos_start_from_it_and_others_keep_theirs(self):
+        with quiet():
+            video = fixture.make_project(style.SAVED.parent, CLIPS, seconds=10.0)
+        plan = {"face": [0.5, 0.4, 0.3], "beats": [{"at": video.read("transcript")["words"][0]["id"], "visual": dict(PLAIN)}]}
+        board.save_plan(video, plan)
+        style.keep(LOOK, video.slug)
+        board.save_plan(video, {"beats": []}, change=True)
+        self.assertEqual(video.read("storyboard")["style"], style.DEFAULT)
+        (video.dir / "storyboard.json").unlink()
+        board.save_plan(video, plan)
+        self.assertEqual({part: video.read("storyboard")["style"][part] for part in style.KEPT}, {part: LOOK[part] for part in style.KEPT})
+
+    def test_only_what_they_were_asked_about_is_saved(self):
+        style.keep(LOOK, "first")
+        self.assertEqual(set(style.load_json(style.SAVED / "style.json")), {"name", *style.KEPT})
+        self.assertEqual(style.starting_style()["sound"], style.DEFAULT["sound"])           # how loud one voice was set is not part of a look
+
+    def test_the_skill_is_whole(self):
+        style.keep(LOOK, "first")
+        front = (style.SAVED / "SKILL.md").read_text("utf-8").split("---\n")[1].strip().splitlines()
+        self.assertEqual([line.split(": ")[0] for line in front], ["name", "description"])
+        self.assertTrue(all(line.count(": ") == 1 for line in front), front)                 # a second one would break the header, and the skill would not load
+        self.assertEqual(self.fonts(), {file for font in LOOK["fonts"].values() for file in font["files"]} | {"OFL.txt"})
+
+    def test_saving_again_replaces_it(self):
+        own = style.SAVED / "fonts" / "their-own-latin-400-normal.woff2"
+        style.keep(LOOK, "first")
+        own.write_bytes(b"a font they put there")
+        (own.parent / "their-own-LICENSE.txt").write_text("its terms", "utf-8")
+        theirs = {"family": "Their Own", "weight": 400, "caps": False, "files": [own.name]}
+        style.keep({**LOOK, "fonts": {"headline": theirs, "text": theirs}}, "second")
+        style.keep(style.starting_style(), "third", "Paper")                                # the font is only in the folder that is written anew
+        self.assertEqual(self.fonts(), {own.name, "their-own-LICENSE.txt"})
+        self.assertEqual((own.read_bytes(), style.starting_style()["name"]), (b"a font they put there", "Paper"))
 
 
 if __name__ == "__main__":
