@@ -220,7 +220,9 @@ class Planning(Shop):
         self.assertEqual([line for place in easel.placed for line in easel.advice(easel.beat(place), easel.visual(place["id"]))], [])
         advice = lambda: (lambda easel: easel.advice(easel.beat(easel.placed[1]), easel.visual("b2")))(ads.Easel(self.video))
         self.change({"id": "b2", "visual": {"text": "Organic cotton"}})
-        self.assertIn("Not from your text: “Organic cotton”", advice()[0])
+        self.assertEqual(advice()[0], "Not from your text: “Organic cotton”. Check that it is true and wanted.")
+        self.change({"id": "b2", "visual": {"text": "Is it organic?"}})
+        self.assertEqual(advice()[0], "Not from your text: “Is it organic?” Check that it is true and wanted.")
         (self.video.dir / "own.html").write_text('<style>p { color: red }</style><p class="at">Heavy <b>cotton</b></p><p>Best of 2026</p><script>const hidden = "<p>Free</p>";</script>', "utf-8")
         self.change({"id": "b2", "visual": {"kind": "custom", "page": "own.html", "moves": "It turns.", "says": ["Handmade"]}})
         self.assertIn("“Best of 2026”", advice()[0])                                                         # a page of its own is read as well

@@ -402,7 +402,8 @@ class Easel:
     def advice(self, beat: scenes.Beat, visual: Dict[str, Any]) -> List[str]:
         lines, needs, foreign = [], reading(visual), not_theirs(self.given.words, visual)
         if foreign:
-            lines.append(f"Not from your text: {', '.join(f'“{text}”' for text in foreign)}. Check that {'it is' if len(foreign) == 1 else 'they are'} true and wanted.")
+            stop = "" if foreign[-1][-1:] in tuple(".!?…") else "."
+            lines.append(f"Not from your text: {', '.join(f'“{text}”' for text in foreign)}{stop} Check that {'it is' if len(foreign) == 1 else 'they are'} true and wanted.")
         if needs * 0.72 > beat.seconds:
             lines.append(f"A lot to read in {beat.seconds:.1f} s: give it about {needs:.1f} s, or use fewer words.")
         if visual["kind"] == "photos" and visual.get("how", "cuts") == "cuts" and beat.seconds / len(visual["files"]) < 0.3:

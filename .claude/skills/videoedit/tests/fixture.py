@@ -125,11 +125,22 @@ def stills(video):
 
 
 def cut_off(video):
-    """Where type, or the colour behind it, is partly hidden by the mask it comes up in. Every still is drawn a second time with nothing masked, to compare."""
-    masked = stills(video)
-    with mock.patch.object(scenes, "SMALL_LETTERS", scenes.SMALL_LETTERS + ".mask{overflow:visible!important}"):
-        free = stills(video)
-    return [where for where, picture in masked.items() if (np.abs(picture - free[where]).max(axis=2) > 30).any()]            # below that it is an edge on half a pixel
+    """Where type, or the colour behind it, is partly hidden by the mask it comes up in, and how much of it. Every still is drawn a second time
+    with nothing masked, to compare. A difference has to show twice: what is cut off is cut off every time, but in about 150 runs one
+    difference turned up that never came back."""
+    def differing():
+        masked, found = stills(video), {}
+        with mock.patch.object(scenes, "SMALL_LETTERS", scenes.SMALL_LETTERS + ".mask{overflow:visible!important}"):
+            free = stills(video)
+        for where, picture in masked.items():
+            gap = np.abs(picture - free[where]).max(axis=2)
+            if gap.max() > 30:                                                            # below that it is an edge on half a pixel
+                rows = np.flatnonzero((gap > 30).any(axis=1))
+                found[where] = f"{' '.join(where)}: {(gap > 30).sum()} pixels in rows {rows[0]} to {rows[-1]}, by up to {gap.max()}"
+        return found
+    first = differing()
+    again = differing() if first else {}
+    return [f"{seen}; again: {again[where]}" for where, seen in first.items() if where in again]
 
 
 def holds(picture):
