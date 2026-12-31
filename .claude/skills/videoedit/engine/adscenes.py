@@ -65,7 +65,8 @@ class AdStage(Stage):
         name = f"pic{len(self.uses) + 1}.{'png' if facts.clear or facts.ground else 'jpg'}"
         self.uses[name] = (path, min(facts.width, max(20, math.ceil(width / 20) * 20)))
         if width > facts.width * SOFT:
-            self.advice.append(f"{path.name} is only {facts.width}×{facts.height}, so it looks soft at {self.shape}. A bigger version would be sharper.")
+            what = f"The product in {path.name}" if facts.clear or facts.ground else path.name
+            self.advice.append(f"{what} is only {facts.width}×{facts.height}, so it looks soft at {self.shape}. A bigger version would be sharper.")
         return name
 
     def shot(self, file: str, box: Box, name: str, focus: Sequence[float] = FOCUS, contain: bool = False, grow: float = 1.0) -> Box:
@@ -144,8 +145,7 @@ def _beside(stage: AdStage, visual: Dict[str, Any], box: Box, side: str, name: s
     if _whole(facts, visual):
         stage.add(f'<div class="fill" id="{name}-side">')
         stage.layer(_behind(stage, facts, visual), box, f"{name}-field")
-        # Tall: the lowest part of the screen lies under the app's own text, so the product stands higher than the middle.
-        room = (x, y, width, min(height, 1616.0 - y)) if stage.look.tall else box
+        room = _above(stage.look, box)
         edge = (60 if facts.ground else 90, 10 if facts.ground else 60)
         inner = (room[0] + edge[0], room[1] + edge[1], room[2] - 2 * edge[0], room[3] - 2 * edge[1])
         stage.shot(file, inner, name, visual.get("focus", (0.5, 0.5)), contain=True)
@@ -179,7 +179,7 @@ def _type(stage: AdStage, visual: Dict[str, Any], box: Box, on: Field, at: float
               + ('<div class="head" id="title"></div>' if text else "") + middle + ('<div class="text" id="note"></div>' if note else "") + "</div>")
     if text:
         left = height - room - small - gap * (bool(note) + bool(middle))
-        stage.do("headline", "#title", text, {"width": width, "height": left, "most": most or (200 if stage.look.tall else 240), "lines": lines, "leading": 0.96})
+        stage.do("headline", "#title", text, {"width": width, "height": left, "most": most or (200 if stage.look.tall else 240), "lines": lines, "leading": stage.leading(0.96, text)})
         stage.come("title", at)
     if note:
         stage.do("setType", "#note", note, {"width": width, "height": small, "most": 54, "least": 26, "lines": 3, "leading": 1.2})
@@ -194,6 +194,11 @@ def _note(stage: AdStage, visual: Dict[str, Any], at: float) -> None:
 
 def _lines(visual: Dict[str, Any], how: str) -> str:
     return f"“{plain(visual['text'])}” {how}." if visual.get("text") else ""
+
+
+def _above(look: Look, box: Box) -> Box:
+    """The part of a box where a product is seen. Tall: the lowest part of the screen lies under the app's own text, so the product stands above it."""
+    return (*box[:3], min(box[3], 1616.0 - box[1])) if look.tall else box
 
 
 def _room(stage: AdStage, visual: Dict[str, Any]) -> Box:
@@ -320,13 +325,17 @@ def _grid(stage: AdStage, visual: Dict[str, Any], files: List[str]) -> None:
     look, on = stage.look, field_of(stage.style, visual.get("field", "ground"))
     stage.layer(on, look.full, "back")
     room, area, _ = _halves(look, visual, 0.6) if visual.get("text") else ((0, 0, 0, 0), look.full, "")
-    cells, gap, step = _cells(area, [stage.pictures[file][1] for file in files]), 12, min(0.2, stage.beat.seconds * 0.35 / len(files))
+    shown = [stage.pictures[file][1] for file in files]
+    seen = _above(look, area) if all(_whole(facts, visual) for facts in shown) else area
+    cells, gap, step = _cells(seen, shown), 12, min(0.2, stage.beat.seconds * 0.35 / len(files))
     for index, (file, (x, y, width, height)) in enumerate(zip(files, cells)):
         facts, name = stage.pictures[file][1], f"cell{index}"
-        box = (x + gap / 2 * (x > area[0]), y + gap / 2 * (y > area[1]), width - gap / 2 * ((x > area[0]) + (x + width < area[0] + area[2] - 1)), height - gap / 2 * ((y > area[1]) + (y + height < area[1] + area[3] - 1)))
+        last = y + height > seen[1] + seen[3] - 1
+        box = (x + gap / 2 * (x > area[0]), y + gap / 2 * (y > area[1]), width - gap / 2 * ((x > area[0]) + (x + width < area[0] + area[2] - 1)), height - gap / 2 * ((y > area[1]) + (not last)))
+        cell = (*box[:3], area[1] + area[3] - box[1]) if last else box                       # the lowest row goes down to the edge
         stage.add(f'<div class="fill" id="{name}">')
         if _whole(facts, visual):
-            stage.layer(_behind(stage, facts, visual), box, f"{name}-field")
+            stage.layer(_behind(stage, facts, visual), cell, f"{name}-field")
             edge = 0.02 if facts.ground else 0.09
             stage.shot(file, (box[0] + box[2] * edge, box[1] + box[3] * edge, box[2] * (1 - 2 * edge), box[3] * (1 - 2 * edge)), name + "-pic", contain=True)
         else:
@@ -335,7 +344,7 @@ def _grid(stage: AdStage, visual: Dict[str, Any], files: List[str]) -> None:
         stage.do("push", f"#{name}-pic-shot", *((0.95, 1.0) if _whole(facts, visual) else (1.0, 1.05)), 0, stage.beat.seconds)
         if not stage.instant:
             # Every cell opens inside its own bounds: the clip is reckoned on the whole frame, which this layer covers.
-            stage.do("unveil", f"#{name}", box, "top", index * step, stage.enter * 0.9)
+            stage.do("unveil", f"#{name}", cell, "top", index * step, stage.enter * 0.9)
     stage.settle(0.0 if stage.instant else len(files) * step + stage.enter)
     if visual.get("text"):
         _type(stage, visual, room, on, 0.0)
@@ -454,7 +463,7 @@ def end(stage: AdStage, visual: Dict[str, Any]) -> None:
         order.append(f"“{plain(visual['name'])}”")
     if visual.get("text"):
         at += step * bool(order)
-        stage.do("headline", "#title", visual["text"], {"width": width, "height": left, "most": 110 if visual.get("name") and not logo else 170 if look.tall else 200, "lines": 4 if look.tall or picture else 2, "leading": 0.98})
+        stage.do("headline", "#title", visual["text"], {"width": width, "height": left, "most": 110 if visual.get("name") and not logo else 170 if look.tall else 200, "lines": 4 if look.tall or picture else 2, "leading": stage.leading(0.98, visual["text"])})
         stage.come("title", at)
         order.append(f"“{plain(visual['text'])}”")
     if address:

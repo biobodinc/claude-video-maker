@@ -98,7 +98,8 @@ ve.py board spring-sale --drop b4
 
 - `field` is the colour the type stands on, `on` the colour of the strips and `behind` the colour a cut-out stands on: `ground`, `ink`, `accent`, `support`, or one like `#0b5d3b`. An ink that can be read on it is chosen for you.
 - `focus` is `[x, y]`, the point that has to stay in view when a photo is cropped. The default is a little above the middle, where heads are. The tall shape shows only a strip of a wide photo, so this often needs setting there.
-- `fit` is `fill` (cropped to fill its room) or `whole`. Photos fill; cut-outs and products on a plain colour are shown whole.
+- `fit` is `fill` (cropped to fill its room) or `whole`. Photos fill; cut-outs and products on a plain colour are shown whole. When the point is something on the product, such as a print or a label, `"fit": "fill"` brings it close.
+- Empty space around a product is trimmed, so it doesn't come out small in a photo with a wide margin. The sheet shows what is left, and `focus` counts on that.
 - `move` is `in`, `out`, `left`, `right`, `pan` or `none`. Left out, wide photos pan and the others take turns moving in and out.
 - `enter: "cut"` has everything in place from the first frame.
 - `seconds` next to `visual` fixes how long a beat lasts; `null` lets go of it again.
@@ -124,7 +125,7 @@ The only sound file beside the pictures is used from its beginning. It fades in 
 
 A new ad starts from the saved `codevideostyle`, or from the built-in look. A shop has colours and type of its own, so put those in the plan's `style`, where they count for this ad only; the format is in [visuals.md](visuals.md#the-look). Take them from the logo, the website or what the person tells you, and say what you took. The board warns when a pair of colours is hard to read.
 
-Headlines are set in capitals, so a name with a spelling of its own, like “SunsetTees”, loses it on the closing card. Use their logo there, or turn the capitals off: `"style": {"fonts": {"headline": {"caps": false}}}`.
+Headlines are set in capitals, so a name with a spelling of its own, like “SunsetTees”, loses it on the closing card. Use their logo there, or turn the capitals off: `"style": {"fonts": {"headline": {"caps": false}}}`. Every kind is drawn for both. Without capitals the type also sits better next to a product whose own print is in small letters.
 
 If they want to keep a brand's look for later ads, offer to save it as in step 7 of SKILL.md, and say that it replaces the look their other videos start from.
 

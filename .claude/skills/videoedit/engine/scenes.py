@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import html
 import json
+import unicodedata
 from dataclasses import dataclass, field
 from fractions import Fraction
 from pathlib import Path
@@ -41,6 +42,17 @@ class Look:
     def full(self) -> Box:
         return 0, 0, self.width, self.height
 
+
+# Capitals stand on their line, small letters hang below it. Where a look sets its headlines in small letters, masks, strips and highlights
+# reach down to the end of their tails. A look in capitals gets nothing extra, so the clips it already has stay valid.
+SMALL_LETTERS = """.head .mask{padding-bottom:.17em;margin-bottom:-.17em}
+.head .em>i{top:.08em;bottom:var(--tail,.02em)}
+.head.strips .mask{padding-bottom:.17em;margin-bottom:-.01em}
+.head.strips .em>i{top:0;bottom:-.14em}
+.who .mask.head{padding-bottom:.16em}
+.head.rows{line-height:1.08}
+"""
+TAILS = frozenset("gjpqyQ,;" "\u0323\u0326\u0327\u0328" "друфцщџДЦЩ" "βγζημξρςφχψ")     # what hangs below the line, once accents are taken off their letters
 
 LOOKS = {
     "long": Look("long", FORMATS["long"]["width"], FORMATS["long"]["height"], (120, 100, 1680, 880), 984, 1200, 52, 44, 0),
@@ -234,8 +246,21 @@ class Stage:
     def type(self, name: str, text: str, box: Box, most: int, *, kind: str = "head", ink: str = "ground", lines: int = 5, leading: float = 0.96, extra: str = "") -> None:
         """Type as large as its box allows. `ink` names what it stands on: a field, or the way its stressed words take colour."""
         x, y, width, height = box
-        self.add(f'<div class="at column {kind} ink-{ink}" id="{name}" style="{css_box(box)};{extra}"></div>')
-        self.do("setType", f"#{name}", text, {"width": width, "height": height, "most": most, "lines": lines, "leading": leading})
+        tail = ";--tail:-.09em" if kind == "head" and any(map(self.hangs, text.split("*")[1::2])) else ""
+        self.add(f'<div class="at column {kind} ink-{ink}" id="{name}" style="{css_box(box)};{extra}{tail}"></div>')
+        self.do("setType", f"#{name}", text, {"width": width, "height": height, "most": most, "lines": lines, "leading": self.leading(leading, text) if kind == "head" else leading})
+
+    def leading(self, usual: float, text: str) -> float:
+        """How far apart the lines of a headline stand. Small letters need more, or the tails of one line run into the next one or its highlight."""
+        return max(usual, 1.12 if "*" in text else 1.06) if self.small else usual
+
+    def hangs(self, text: str) -> bool:
+        """Whether something in a headline reaches below its line."""
+        return self.small and not TAILS.isdisjoint(unicodedata.normalize("NFD", text))
+
+    @property
+    def small(self) -> bool:
+        return not self.style["fonts"]["headline"]["caps"]
 
     def arrive(self, name: str, at: float, quick: float = 1.0, still: bool = False) -> None:
         """Lines set with `type` come up one after another; then stressed words take their colour. `still`: they are simply there."""
@@ -286,7 +311,7 @@ class Stage:
         return "\n".join([
             f'<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><title>{name}</title>',
             '<script src="assets/gsap.min.js"></script>',
-            f"<style>{colours}\n{rules}</style></head><body>",
+            f"<style>{colours}\n{rules}{SMALL_LETTERS if self.small else ''}</style></head><body>",
             f'<div id="root" data-composition-id="{name}" data-start="0" data-duration="{seconds(self.beat)}" data-width="{self.look.width}" data-height="{self.look.height}" '
             f'data-fps="{rate(self.beat.fps)}" style="width:{self.look.width}px;height:{self.look.height}px">',
             *self.body, "</div>",
@@ -509,7 +534,9 @@ def compare(stage: Stage, visual: Dict[str, Any]) -> None:
         stage.do("grow", f"#bar{index}", at + 0.05, stage.enter * (1.5 if index == 0 else 1.0))
         inside = not scaled or long > width * 0.45
         spot = (x + 34, line, long - 68, bar) if inside else (x + long + 34, line, width - long - 34, bar)
-        stage.type(f"value{index}", side["text"], spot, 180 if look.tall else 260, ink="same", lines=1 if scaled else 2, leading=0.9, extra=f"color:{ink if inside else 'var(--ink)'}")
+        # A figure with tails, like "2 days", stands a little smaller and higher, so that they end inside the bar.
+        leading, higher = (1.25, ";margin-top:-.095em") if stage.hangs(side["text"]) else (0.9, "")
+        stage.type(f"value{index}", side["text"], spot, 180 if look.tall else 260, ink="same", lines=1 if scaled else 2, leading=leading, extra=f"color:{ink if inside else 'var(--ink)'}{higher}")
         stage.arrive(f"value{index}", at + stage.enter * 0.5)
     pair = [f"“{plain(side['name'])}: {plain(side['text'])}”" for side in sides]
     stage.says(f"{pair[0]} and {pair[1]} grow in {'as bars drawn to scale' if scaled else 'one above the other'}, each as you say it.")

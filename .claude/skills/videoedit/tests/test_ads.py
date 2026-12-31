@@ -15,7 +15,7 @@ from pathlib import Path
 from unittest import mock
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageFilter
 
 import fixture
 from engine import ads, board, pack, pagecheck, render, review, server, sound, sync
@@ -250,8 +250,42 @@ class Pictures(Shop):
         shop, album = self.root / "raw" / "shop", Album(self.video)
         tell = lambda name: (lambda facts: (facts.width, facts.height, facts.words))(album.facts(shop / name))
         self.assertEqual(tell("street.jpg"), (1600, 1067, "photo"))
-        self.assertEqual(tell("tee-navy.png"), (1100, 1100, "on plain #ffffff"))
         self.assertEqual(tell("tee-rust.png"), (921, 811, "cut out"))                                        # without the empty space around it
+        width, height, words = tell("tee-navy.png")                                                          # with only a little of it
+        self.assertEqual(words, "on plain #ffffff")
+        self.assertTrue(980 < width < 1030 and 870 < height < 920, (width, height))
+
+    def test_a_product_does_not_come_out_small(self):
+        """A shop's photo often has a lot of plain colour around the product. It is trimmed, while the product keeps every pixel and its shadow."""
+        photo = Image.new("RGB", (1600, 1600), "white")
+        photo.paste("#d5d8dc", (480, 330, 1120, 1190))
+        photo = photo.filter(ImageFilter.GaussianBlur(14))                                                   # a soft shadow
+        photo.paste("#f1f1f3", (500, 350, 1100, 1150))                                                       # nearly as white as what is around it
+        path, album = self.root / "raw" / "white-on-white.jpg", Album(self.video)
+        photo.save(path, quality=92)
+        before, facts = path.read_bytes(), album.facts(path)
+        left, top, right, bottom = facts.part
+        self.assertTrue(left < 470 and top < 320 and right > 1130 and bottom > 1200, facts.part)
+        self.assertGreater(860 / facts.height, 0.85)
+        album.ready(path, 500, self.root / "ready.png")
+        ready, wanted = (np.asarray(image, float) for image in (shown(self.root / "ready.png"), photo.crop(facts.part).resize(shown(self.root / "ready.png").size, Image.LANCZOS)))
+        self.assertLess(np.abs(ready - wanted).max(), 12)
+        self.assertEqual({tuple(ready[at]) for at in ((0, 0), (0, -1), (-1, 0), (-1, -1), (0, 250), (-1, 250))}, {(255.0, 255.0, 255.0)})
+        self.assertEqual(path.read_bytes(), before)
+
+    def test_what_is_not_empty_stays(self):
+        """Nothing is trimmed when the product fills its photo, or when the colour around it changes on the way to it."""
+        tight, fading = Image.new("RGB", (800, 800), "white"), Image.new("RGB", (800, 800), "#dddddd")
+        tight.paste("#335577", (30, 30, 770, 770))
+        for step in range(4, 340):
+            fading.paste((221 - step // 12,) * 3, (step, step, 800 - step, 800 - step))
+        album = Album(self.video)
+        for name, picture in (("tight.png", tight), ("fading.png", fading)):
+            with self.subTest(picture=name):
+                picture.save(self.root / "raw" / name)
+                facts = album.facts(self.root / "raw" / name)
+                self.assertTrue(facts.ground)
+                self.assertGreater(facts.width * facts.height, 0.8 * 800 * 800)
 
     def test_a_photo_taken_sideways_is_shown_upright(self):
         photo, exif = shown(self.root / "raw" / "shop" / "street.jpg"), Image.Exif()
@@ -337,18 +371,33 @@ class Drawing(Shop):
         """The colour behind a stressed word goes all the way round it, also where a dollar sign or a comma reaches past the other letters."""
         self.plan({"kind": "title", "text": "Only *$25,* today"}, {"kind": "photo", "file": "tee-navy.png", "text": "Only *$25,* today", "field": "ground"},
                   {"kind": "list", "text": "Only *$25,* today", "items": ["Heavy cotton"]}, {"kind": "end", "text": "Only *$25,* today", "address": "northfold.example"})
-        with quiet():
-            drawn = board.draw(self.video)["beats"]
-        for name, beat in drawn.items():
-            for shape, still in beat["stills"].items():
+        for where, picture in fixture.stills(self.video).items():
+            with self.subTest(where):
+                self.assertEqual(fixture.holds(picture), (True, True))
+
+    def test_small_letters_are_whole(self):
+        """In a look without capitals, nothing is cut off the letters that hang below the line, and a highlight goes round them too."""
+        said = "Every *happy joy* by Peggy"
+        self.plan({"kind": "title", "text": said}, {"kind": "photo", "file": "tee-navy.png", "text": said, "field": "ground"}, {"kind": "end", "text": said, "address": "northfold.example"},
+                  {"kind": "list", "text": said, "items": ["Every happy joy by Peggy", "Jog by"]}, {"kind": "price", "price": "29 €", "text": said, "field": "accent"},
+                  {"kind": "product", "file": "tee-navy.png", "text": "Every happy joy by Peggy"}, style={"fonts": {"headline": {"caps": False}}})
+        self.assertEqual(fixture.cut_off(self.video), [])
+        for (name, shape), picture in fixture.stills(self.video).items():
+            if name in self.names()[:4]:
                 with self.subTest(beat=name, shape=shape):
-                    picture = np.asarray(shown(self.video.work / "board" / still).convert("RGB"), int)
-                    accent = picture[:, :, 0] - picture[:, :, 2] > 90                                           # also where its edge covers only half a pixel
-                    rows = np.flatnonzero(accent.any(axis=1))
-                    block = accent[rows[0]:rows[np.argmax(np.diff(rows, append=rows[-1] + 2) > 1)] + 1]               # the first from the top, since an address has one too
-                    block = block[:, np.flatnonzero(block.any(axis=0))[2:-2]]
-                    self.assertTrue(block[:3].any(axis=0).all(), "something reaches over it")
-                    self.assertTrue(block[-3:].any(axis=0).all(), "something hangs below it")
+                    self.assertEqual(fixture.holds(picture), (True, True))
+
+    def test_products_stand_above_the_apps_own_text(self):
+        """Tall: TikTok, Reels and Shorts write over the lowest part of the screen. A product stands above that, alone or next to others."""
+        both = ["tee-navy.png", "tee-rust.png"]
+        self.plan({"kind": "photos", "files": both, "text": "Made to last"}, {"kind": "photos", "files": [*both, both[0]], "text": "Made to last"}, {"kind": "photos", "files": both},
+                  {"kind": "product", "file": both[0], "text": "Heavy cotton"}, {"kind": "price", "price": "29 €", "file": both[1]}, {"kind": "photo", "file": both[0]})
+        for (name, shape), picture in fixture.stills(self.video).items():
+            if shape == "short":
+                with self.subTest(beat=name):
+                    cloth = np.minimum(*(np.abs(picture - colour).sum(axis=2) for colour in ((35, 48, 78), (200, 80, 47)))) < 24
+                    self.assertGreater(cloth.mean(), 0.05)
+                    self.assertLess(np.flatnonzero(cloth.any(axis=1))[-1] / len(picture), 1616 / 1920)
 
 
 class Deciding(Shop):

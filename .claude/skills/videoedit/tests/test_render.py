@@ -165,6 +165,47 @@ class Leaving(unittest.TestCase):
                 self.assertIsNone(self.leaves_at(visual, last=True))
 
 
+class SmallLetters(unittest.TestCase):
+    """A look without capitals: letters that hang below the line stay whole."""
+    def test_nothing_is_cut_off(self):
+        folder = tempfile.mkdtemp(prefix="videoedit-")
+        self.addCleanup(shutil.rmtree, folder, ignore_errors=True)
+        video = build(folder)
+        at = [word["id"] for word in rough.timeline_of(video).words(video.read("transcript")["words"])]
+        beats = [{"kind": "title", "over": "accent", "text": "Every *happy joy* by Peggy"}, {"kind": "title", "text": "Every happy *joy* by Peggy", "enter": "cut"},
+                 {"kind": "compare", "left": {"name": "Every guy", "text": "2 days", "value": 1}, "right": {"name": "Peggy", "text": "20 days", "value": 10}},
+                 {"kind": "list", "title": "By Peggy", "items": [{"text": "Every joy"}, {"text": "Jog by"}]}, {"kind": "lower", "name": "Peggy Quigley", "role": "Playing by day"},
+                 {"kind": "stat", "number": 12, "suffix": " days", "label": "Happily by Peggy"}, {"kind": "words"}]
+        with quiet():
+            board.save_plan(video, {"face": [0.5, 0.4, 0.3], "style": {"fonts": {"headline": {"caps": False}}}, "beats": [{"at": at[2 * place], "visual": visual} for place, visual in enumerate(beats)]})
+        self.assertEqual(fixture.cut_off(video), [])
+        names = [beat["id"] for beat in video.read("storyboard")["beats"]]
+        for (name, shape), picture in fixture.stills(video).items():
+            with self.subTest(beat=name, shape=shape):
+                if name in names[1:3]:                                                   # a highlight goes round its words, and a bar round its figure
+                    self.assertEqual(fixture.holds(picture), (True, True))
+                if name == names[0]:                                                     # light words on a dark highlight never touch the field around it
+                    light, field = picture.min(axis=2) > 200, picture[:, :, 0] - picture[:, :, 2] > 90
+                    self.assertTrue(light.any() and field.any())
+                    self.assertFalse(any((light[:-by] & field[by:]).any() or (light[by:] & field[:-by]).any() for by in (1, 2, 3)))
+
+    def page(self, text, caps):
+        take, headline = scenes.Footage("take.mp4", 1920, 1080), style.DEFAULT["fonts"]["headline"]
+        look = {**style.DEFAULT, "fonts": {**style.DEFAULT["fonts"], "headline": {**headline, "caps": caps}}}
+        return scenes.build(scenes.Beat("b1", 120, Fraction(30), [], []), {"kind": "title", "over": "accent", "text": text}, look, "long", take, take).html
+
+    def test_a_look_in_capitals_gets_nothing_extra(self):
+        """So the clips a video already has stay valid."""
+        for extra in (scenes.SMALL_LETTERS, "--tail:"):
+            self.assertNotIn(extra, self.page("Every *joy*", True))
+            self.assertIn(extra, self.page("Every *joy*", False))
+
+    def test_only_what_hangs_makes_a_highlight_deeper(self):
+        for text, deeper in (("Every *joy*", True), ("À la *façon*", True), ("*Łąka* w lecie", True), ("Моя *дорога*", True), ("*Über* uns", False), ("Every *method*", False)):
+            with self.subTest(text):
+                self.assertEqual("--tail:" in self.page(text, False), deeper)
+
+
 class Level(unittest.TestCase):
     """The voice comes out as loud as asked, even where its peaks have to be held back."""
     def level(self, sharpness):

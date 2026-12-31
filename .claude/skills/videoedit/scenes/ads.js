@@ -33,16 +33,18 @@ function ink(box, text) {
 
 /* A dollar sign or a comma reaches past the colour block behind a stressed phrase, and there its ink can't be seen. So the block, and the mask around it, grow by as much. */
 const reaches = ({ over, under }) => over > 0.03 || under > 0.05;
-function cover(em) {
-  const { high, over, under, line, foot } = ink(em, em.textContent), mask = em.closest(".mask"), strip = em.closest(".strips");
-  const grow = (side, inside) => {
-    em.firstChild.style[side.toLowerCase()] = `${inside.toFixed(3)}em`;
-    if (-inside * parseFloat(getComputedStyle(em).fontSize) <= parseFloat(getComputedStyle(mask)[`padding${side}`])) return;
+function cover(ems) {
+  const { high, over, under, line, foot } = ink(ems[0], ems.map((em) => em.textContent).join(" ")), size = parseFloat(getComputedStyle(ems[0]).fontSize);
+  const grow = (side, wanted) => ems.forEach((em) => {
+    const colour = em.firstChild, mask = em.closest(".mask"), edge = side.toLowerCase();
+    const inside = Math.min(wanted, parseFloat(getComputedStyle(colour)[edge]) / size);                 // it only ever grows
+    colour.style[edge] = `${inside.toFixed(3)}em`;
+    if (-inside * size <= parseFloat(getComputedStyle(mask)[`padding${side}`])) return;
     mask.style[`padding${side}`] = `${(-inside).toFixed(3)}em`;
-    if (!strip) mask.style[`margin${side}`] = `${inside.toFixed(3)}em`;
-  };
+    if (!em.closest(".strips")) mask.style[`margin${side}`] = `${inside.toFixed(3)}em`;
+  });
   if (over > 0.03) grow("Top", foot - high - over - 0.05);
-  if (under > 0.05) grow("Bottom", Math.max(-0.08, line - foot - under - 0.035));
+  if (under > 0.05) grow("Bottom", Math.max(high + 0.025 - foot, line - foot - under - 0.05));          // not into the next line
 }
 
 /* A headline in the lines that make it largest. A short word such as “in” or “for” only gets a line to itself, or the end of one, when that makes the type clearly larger.
@@ -68,7 +70,7 @@ function headline(sel, text, room) {
     ruler.remove();
   }
   setType(sel, text, room);
-  if (signs) box.querySelectorAll(".em").forEach(cover);
+  if (signs) cover([...box.querySelectorAll(".em")]);
 }
 
 /* A price or a tag stands in the middle of its box by its figures, with room for what reaches over and under them: a dollar sign, a comma. In em, so before fit. */

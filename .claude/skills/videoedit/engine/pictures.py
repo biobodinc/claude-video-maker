@@ -23,11 +23,13 @@ import numpy as np
 from .core import Problem, Video, digest, fingerprint, load_json, save_json
 from .doctor import ask_browser
 
-MADE = 1                                   # raise when pictures are read or prepared in another way: all of them are then made again
+MADE = 2                                   # raise when pictures are read or prepared in another way: all of them are then made again
 LARGEST = 200_000_000                      # pixels; anything far above that is broken rather than large
 NEAR = 14                                  # colour levels an edge may stray from its middle one and still count as one plain colour
 PLAIN = 0.92                               # share of each edge that has to be that colour
 EDGE = 0.03                                # how wide an edge is, as a share of the shorter side
+FAINT = 5                                  # colour levels from which something is product or shadow rather than the plain colour around it
+ROOM = 0.045                               # plain colour that stays around a product, as a share of its longer side; more than an edge
 DRAWN = 2000                               # pixels a drawing (SVG) is turned into
 CELLS = 24                                 # pictures on one sheet
 SOFT = 1.8                                 # shown this much larger than it is, a picture starts to look soft
@@ -41,6 +43,7 @@ class Facts:
     clear: bool = False                    # cut out, with nothing around it
     ground: str = ""                       # the one colour all around it, as on a product photo
     light: float = 0.5                     # how light it is along its outline, from 0 to 1
+    part: Sequence[int] = ()               # where the product stands in its file, when the file has more plain colour around it than it needs
 
     @property
     def words(self) -> str:
@@ -93,7 +96,8 @@ class Album:
         so no seam shows where the page carries on with it."""
         facts = self.facts(path)
         size = (width, max(1, round(facts.height * width / facts.width)))
-        image = _colours(_upright(self._readable(path), path.name, min(size))[0])
+        image, _ = _upright(self._readable(path), path.name, 0 if facts.part else min(size))
+        image = _colours(image.crop(facts.part) if facts.part else image)
         image = image.resize(size, _pillow().Resampling.LANCZOS, reducing_gap=3.0) if image.size != size else image
         if facts.ground:
             image = _melted(image, facts.ground)
@@ -202,7 +206,11 @@ def _examine(path: Path, name: str) -> Facts:
     if image.mode == "RGBA":
         return Facts(width, height, clear=True, light=_outline(image))
     pixels = np.asarray(image, np.int16)
-    return Facts(width, height, ground=_plain_edge(pixels), light=round(float(_light(pixels).mean()), 3))
+    ground = _plain_edge(pixels)
+    part = _product(pixels, ground, width, height) if ground else ()
+    if part:
+        width, height = part[2] - part[0], part[3] - part[1]
+    return Facts(width, height, ground=ground, light=round(float(_light(pixels).mean()), 3), part=part)
 
 
 def _light(pixels: np.ndarray) -> np.ndarray:
@@ -232,9 +240,26 @@ def _plain_edge(pixels: np.ndarray) -> str:
     return "#{:02x}{:02x}{:02x}".format(*(int(round(value)) for value in middle))
 
 
+def _rgb(colour: str) -> np.ndarray:
+    return np.array([int(colour[at:at + 2], 16) for at in (1, 3, 5)], np.float32)
+
+
+def _product(pixels: np.ndarray, ground: str, width: int, height: int) -> Tuple[int, ...]:
+    """Where the product stands on its plain colour, with a little of it around, in pixels of the full picture. A shop's photos often leave
+    so much around a product that it comes out small. Nothing when there is no such room, or when the colour isn't plain all the way."""
+    seen = np.abs(pixels - _rgb(ground)).max(axis=2) > FAINT
+    rows, columns = np.flatnonzero(seen.sum(axis=1) > 1), np.flatnonzero(seen.sum(axis=0) > 1)          # one pixel alone is dust
+    if not len(rows) or not len(columns):
+        return ()
+    scale, room = width / pixels.shape[1], ROOM * max(np.ptp(rows), np.ptp(columns)) + 1
+    left, top, right, bottom = (max(0, int((columns[0] - room) * scale)), max(0, int((rows[0] - room) * scale)),
+                                min(width, int((columns[-1] + 1 + room) * scale)), min(height, int((rows[-1] + 1 + room) * scale)))
+    return (left, top, right, bottom) if (right - left) * (bottom - top) < 0.94 * width * height else ()
+
+
 def _melted(image: Any, ground: str) -> Any:
     """The outermost pixels turn into the colour around the product, over a few percent of the picture."""
-    colour = np.array([int(ground[at:at + 2], 16) for at in (1, 3, 5)], np.float32)
+    colour = _rgb(ground)
     pixels = np.asarray(image.convert("RGB"), np.float32)
     high, wide = pixels.shape[:2]
     reach = max(2.0, EDGE * min(high, wide))

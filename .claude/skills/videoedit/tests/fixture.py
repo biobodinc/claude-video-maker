@@ -3,17 +3,20 @@
 Each frame carries its own number as a pattern of blocks, so a finished video can be read back frame by frame
 and compared with what the cut asked for, without trusting any of the code under test.
 """
+import contextlib
+import io
 import subprocess
 import sys
 import wave
 from fractions import Fraction
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 
 SKILL = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SKILL))
-from engine import cutlist, rough, style  # noqa: E402
+from engine import board, cutlist, rough, scenes, style  # noqa: E402
 from engine.core import Project, Video  # noqa: E402
 
 WIDTH, HEIGHT, CELL, SIDE = 1280, 720, 72, 4                    # a 4 x 4 grid of blocks in the middle, inside the tall crop too
@@ -106,6 +109,36 @@ def make_project(root, clips, fps=Fraction(30), seconds=12.0, late=0.0, say=None
 
 
 WORDS = "Made to last.\nHeavy cotton, 240 g.\nPrinted in small runs.\nWas 39 €, now 29 € until Sunday.\nOrder at northfold.example"
+
+
+def stills(video):
+    """Every still of the storyboard, brought up to date, as (beat, shape) -> its pixels."""
+    from PIL import Image
+    found = {}
+    with contextlib.redirect_stdout(io.StringIO()):
+        beats = board.draw(video)["beats"]
+    for name, entry in beats.items():
+        for shape, still in entry["stills"].items():
+            with Image.open(video.work / "board" / still) as picture:
+                found[name, shape] = np.asarray(picture.convert("RGB"), int)
+    return found
+
+
+def cut_off(video):
+    """Where type, or the colour behind it, is partly hidden by the mask it comes up in. Every still is drawn a second time with nothing masked, to compare."""
+    masked = stills(video)
+    with mock.patch.object(scenes, "SMALL_LETTERS", scenes.SMALL_LETTERS + ".mask{overflow:visible!important}"):
+        free = stills(video)
+    return [where for where, picture in masked.items() if (np.abs(picture - free[where]).max(axis=2) > 30).any()]            # below that it is an edge on half a pixel
+
+
+def holds(picture):
+    """Whether the first block of the built-in look's accent colour, from the top, goes all the way round the type on it: above, and below."""
+    accent = picture[:, :, 0] - picture[:, :, 2] > 90                                     # also where its edge covers only half a pixel
+    rows = np.flatnonzero(accent.any(axis=1))
+    block = accent[rows[0]:rows[np.argmax(np.diff(rows, append=rows[-1] + 2) > 1)] + 1]
+    block = block[:, np.flatnonzero(block.any(axis=0))[2:-2]]
+    return bool(block[:3].any(axis=0).all()), bool(block[-3:].any(axis=0).all())
 
 
 def make_shop(folder, seconds=6.0, music=True):
