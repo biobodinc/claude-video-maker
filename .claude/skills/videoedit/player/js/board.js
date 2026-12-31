@@ -1,5 +1,5 @@
-/** The storyboard tab: every beat with its line, its stills and what will move, and a run-through of them against the voice. */
-import { KINDS, resolve } from "./beats.js";
+/** The storyboard tab: every beat with its line, its stills and what will move, and a run-through of them against the voice, or an ad's music. */
+import { KINDS, laidOut, resolve } from "./beats.js";
 import { Timeline } from "./cuts.js";
 import { clock, el, icon, length, plural, toast } from "./dom.js";
 import { Notes } from "./notes.js";
@@ -10,9 +10,9 @@ const FORMAT_NAMES = { long: "16:9", short: "9:16" };
 
 export class Storyboard {
   constructor(app) {
-    const { desk, state } = app;
-    Object.assign(this, { app, desk, store: app.store, rate: state.video.rate, words: state.transcript.words, placed: [] });
-    this.playback = new Playback([], "", desk.sound(), this.rate);
+    const { desk, state, ad } = app;
+    Object.assign(this, { app, desk, ad, store: app.store, rate: state.video.rate, words: state.transcript?.words ?? [], placed: [], heard: state.video.sound });
+    this.playback = new Playback([], "", desk.sound(this.heard), this.rate);
     this.picture = el("img", { alt: "" });
     this.stage = el("div.stage.sheet", { onclick: () => this.toggle() }, this.picture);
     this.strip = new Strip("Beats");
@@ -38,7 +38,7 @@ export class Storyboard {
   }
 
   wire() {
-    this.store.addEventListener("change", () => this.update());
+    this.store?.addEventListener("change", () => this.update());
     this.playback.addEventListener("time", () => this.showTime());
     this.playback.addEventListener("state", () => this.playButton.replaceChildren(icon(this.playback.playing ? "pause" : "play")));
     this.strip.addEventListener("beat", ({ detail }) => this.jumpTo(detail.id));
@@ -47,16 +47,18 @@ export class Storyboard {
 
   // ---------------------------------------------------------------- showing
 
-  /** Work the beats out again from the cut as it is this second. */
+  /** Work the beats out again from the cut as it is this second. An ad plays through from its first frame to its last. */
   update() {
-    const { board, drawn, jobs } = this.app.state, { clips, spelling } = this.store;
-    this.timeline = new Timeline(clips, this.rate);
-    this.placed = resolve(board.beats, this.words, this.timeline, spelling);
+    const { board, drawn, jobs, video } = this.app.state;
+    this.clips = this.ad ? [{ id: "c1", in: 0, out: board.frames }] : this.store.clips;
+    this.timeline = new Timeline(this.clips, this.rate);
+    this.placed = this.ad ? laidOut(board.beats) : resolve(board.beats, this.words, this.timeline, this.store.spelling);
+    if (video.sound !== this.heard) this.playback.replace(this.desk.sound((this.heard = video.sound)));
     this.beats = new Map(board.beats.map((beat) => [beat.id, beat]));
     const failed = jobs?.board?.state === "failed" ? jobs.board.problem : "";
     this.views = new Map(this.placed.map((place) => {
       const entry = drawn?.beats?.[place.id], fresh = entry && entry.line === place.line && entry.frames === place.to - place.from && drawn.from?.[1] === board.version;
-      return [place.id, { place, beat: this.beats.get(place.id), entry, late: fresh ? "" : this.desk.hosted ? "From before your trim" : failed ? "Could not be drawn again" : "Drawing again…" }];
+      return [place.id, { place, beat: this.beats.get(place.id), entry, late: fresh ? "" : this.desk.hosted ? `From before ${this.ad ? "the last change" : "your trim"}` : failed ? "Could not be drawn again" : "Drawing again…" }];
     }));
     const looks = JSON.stringify([this.placed, [...this.views.values()].map(({ entry, late }) => [entry, late]), board.version, failed]);
     if (looks !== this.looks) {
@@ -73,15 +75,15 @@ export class Storyboard {
 
   card({ place, beat, entry, late }, number) {
     const seconds = (place.to - place.from) / this.rate, formats = this.app.formats;
-    const opening = this.words.find((word) => word.id === beat.anchor.word), moved = place.words[0] !== beat.anchor.word && number > 1;
+    const opening = !this.ad && this.words.find((word) => word.id === beat.anchor.word), moved = opening && place.words[0] !== opening.id && number > 1;
     return el("li.beat", { "data-beat": place.id },
       el("header", {}, el("b", {}, String(number)), el("h3", {}, KINDS[beat.visual.kind]), el("span.soft.time", {}, `${clock(place.from / this.rate)}, ${seconds.toFixed(1)} s`)),
       el(`div.stills${late ? ".late" : ""}`, {}, formats.map((format) => el(`button.still.${format}`, { onclick: () => (this.shapes.pick(format), this.jumpTo(place.id)), "aria-label": `Beat ${number}, ${FORMAT_NAMES[format]} still` },
         entry?.stills[format] ? el("img", { src: this.desk.media(`work/board/${entry.stills[format]}`), alt: "", loading: "lazy" }) : null)), late && el("span.late-word", {}, late)),
-      el("div.about", {}, el("blockquote", {}, `“${place.line}”`),
+      el("div.about", {}, place.line ? el("blockquote", {}, `“${place.line}”`) : el("p.soft", {}, "No words on screen."),
         entry && el("p.moves", {}, el("b", {}, "Moves: "), moves(entry.moves, formats)),
         beat.why && el("p.soft", {}, beat.why),
-        entry?.missing && el("div.ask", {}, el("p", {}, el("b", {}, "Missing footage. "), entry.missing, " Until then this beat shows you talking.")),
+        entry?.missing && el("div.ask", {}, el("p", {}, el("b", {}, this.ad ? "Picture needed. " : "Missing footage. "), entry.missing, this.ad ? ". Nothing is rendered before it is there." : " Until then this beat shows you talking.")),
         entry?.advice.map((line) => el("p.advice", {}, line)),
         moved && el("p.soft", {}, `Its opening word “${this.store.spelling[opening.id] ?? opening.text}” was trimmed, so it starts on the next one.`),
         el("div.row", {}, el("button.small", { onclick: () => this.playBeat(place.id) }, icon("play"), "Play this beat"), el("button.small.plain", { onclick: () => (this.jumpTo(place.id), this.notes.write(this.placeOf(place.id))) }, "Write a note"))));
@@ -97,14 +99,15 @@ export class Storyboard {
     const { board, cuts, drawn, reference_pace: pace } = this.app.state, { approved, version } = board;
     const missing = this.placed.filter((place) => this.views.get(place.id).entry?.missing).length, every = this.timeline.seconds / this.placed.length;
     const facts = el("div.facts", {}, el("p", {}, `${plural(this.placed.length, "beat")} in ${length(this.timeline.seconds)}, so a new picture every ${every.toFixed(1)} s.${pace ? ` Your reference changes every ${pace.median.toFixed(1)} s.` : ""}`),
-      missing > 0 && el("p", {}, `${plural(missing, "beat")} still ${missing === 1 ? "needs" : "need"} footage.`));
-    const next = cuts.approved ? null : el("p", {}, "The rough cut still needs your approval too. ", el("a", { href: "#rough-cut" }, "Go to it"));
+      this.ad && el("p", {}, board.music ? `Music: ${board.music.file.split("/").at(-1)}. Press play to hear it under the stills.` : "There is no music, so this ad is silent."),
+      missing > 0 && el("p", {}, `${plural(missing, "beat")} still ${missing === 1 ? "needs" : "need"} ${this.ad ? "a picture" : "footage"}.`));
+    const next = this.ad || cuts.approved ? null : el("p", {}, "The rough cut still needs your approval too. ", el("a", { href: "#rough-cut" }, "Go to it"));
     const act = (undo) => this.approve(undo);
     this.verdict.replaceChildren(...[
       approved ? el("p.done", {}, icon("tick"), `Storyboard approved (version ${approved.version})`) : null, facts,
       approved ? el("div.row", {}, el("button.small", { onclick: () => act(true) }, "Take the approval back"))
         : el("div.row", {}, el("button.main", { onclick: () => act(false), disabled: !drawn?.beats }, `Approve storyboard ${version}`)),
-      next, !approved && el("p.soft", {}, "Nothing gets animated until you approve this and the rough cut."),
+      next, !approved && el("p.soft", {}, `Nothing gets animated until you approve this${this.ad ? "" : " and the rough cut"}.`),
     ].filter(Boolean));
   }
 
@@ -163,11 +166,11 @@ export class Storyboard {
 
   toggle() {
     if (this.playback.playing) return this.playback.pause();
-    this.start(piecesFrom(this.store.clips, this.rate, this.playback.time));
+    this.start(piecesFrom(this.clips, this.rate, this.playback.time));
   }
 
   playBeat(beat) {
-    const { from, to } = this.placed.find((place) => place.id === beat), { clips } = this.store, { starts } = this.timeline;
+    const { from, to } = this.placed.find((place) => place.id === beat), { clips } = this, { starts } = this.timeline;
     this.start(clips.flatMap((clip, i) => {
       const first = Math.max(from, starts[i]), last = Math.min(to, starts[i] + clip.out - clip.in);
       return last > first ? [{ start: (clip.in + first - starts[i]) / this.rate, end: (clip.in + last - starts[i]) / this.rate }] : [];

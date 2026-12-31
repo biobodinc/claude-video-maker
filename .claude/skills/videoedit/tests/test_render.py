@@ -16,7 +16,7 @@ from pathlib import Path
 import numpy as np
 
 import fixture
-from engine import board, hdr, media, reference, render, review, rough, scenes, style, subtitles, sync
+from engine import board, hdr, media, reference, render, review, rough, scenes, sound, style, subtitles, sync
 from engine.core import FORMATS, Problem, Video
 
 TOOLS = fixture.SKILL.parents[2] / ".tools"
@@ -175,11 +175,11 @@ class Level(unittest.TestCase):
             voice[start:start + 480] *= sharpness                                                            # a hard consonant every 110 ms
         with tempfile.TemporaryDirectory() as folder:
             plain, out = Path(folder) / "plain.wav", Path(folder) / "out.wav"
-            render._write_wav(plain, iter([voice.astype(np.float32)]))
+            sound._write_wav(plain, iter([voice.astype(np.float32)]))
             was = media.loudness_level(plain)
-            render._write_wav(out, render._levelled(plain, 10 ** ((-14 - was) / 20)))
+            sound._write_wav(out, sound._levelled(plain, 10 ** ((-14 - was) / 20)))
             once = media.loudness_level(out)
-            gain, now = render._to_level(plain, out, was, -14.0)
+            gain, now = sound._to_level(plain, out, was, -14.0)
             self.assertAlmostEqual(media.loudness_level(out), now, places=1)
             return once, gain - (-14 - was), now, np.abs(np.fromfile(out, "<i2", offset=44).astype(int)).max() / 32768
 
@@ -188,13 +188,13 @@ class Level(unittest.TestCase):
         self.assertLess(once, -14.4)
         self.assertGreater(extra, 0)
         self.assertAlmostEqual(now, -14, delta=0.3)
-        self.assertLessEqual(peak, render.PEAK + 0.01)
+        self.assertLessEqual(peak, sound.PEAK + 0.01)
 
     def test_a_harsh_voice_is_not_squashed_to_get_there(self):
         once, extra, now, peak = self.level(6)
-        self.assertAlmostEqual(extra, render.MOST_PUSH, places=5)
+        self.assertAlmostEqual(extra, sound.MOST_PUSH, places=5)
         self.assertTrue(once < now < -14.3, (once, now))
-        self.assertLessEqual(peak, render.PEAK + 0.01)
+        self.assertLessEqual(peak, sound.PEAK + 0.01)
 
 
 class Subtitles(unittest.TestCase):

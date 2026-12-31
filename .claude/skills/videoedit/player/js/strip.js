@@ -22,7 +22,7 @@ export class Strip extends EventTarget {
   show(beats, seconds, pins = []) {
     Object.assign(this, { beats, seconds, marks: pins });
     this.now = undefined;
-    this.blocks = beats.map((beat, i) => el(`button.block${beat.mark ? `.${beat.mark}` : ""}`, { title: `${i + 1}. ${beat.name}: ${beat.line}`, "aria-label": `Beat ${i + 1}, ${clock(beat.start)}, ${beat.name}`, onclick: () => this.tell("beat", { id: beat.id }) },
+    this.blocks = beats.map((beat, i) => el(`button.block${beat.mark ? `.${beat.mark}` : ""}`, { title: `${i + 1}. ${beat.name}${beat.line ? `: ${beat.line}` : ""}`, "aria-label": `Beat ${i + 1}, ${clock(beat.start)}, ${beat.name}`, onclick: () => this.tell("beat", { id: beat.id }) },
       beat.still && el("img", { src: beat.still, alt: "", loading: "lazy", draggable: "false" }), el("b", {}, String(i + 1)), el("span", {}, beat.name)));
     this.row.replaceChildren(...this.blocks);
     this.flags = pins.map((pin) => el("button.pin", { title: pin.text, "aria-label": `Note at ${clock(pin.at)}: ${pin.text}`, onclick: () => this.tell("pin", { id: pin.id }) }));

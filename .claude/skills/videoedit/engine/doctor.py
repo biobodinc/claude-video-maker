@@ -1,4 +1,4 @@
-"""Check the four tools this workflow needs, and install only the ones that are missing."""
+"""Check the tools this workflow needs, and install only the ones that are missing."""
 from __future__ import annotations
 
 import json
@@ -19,6 +19,7 @@ from .core import ENGINE, Problem, Project, load_json, now, quiet_env, run, save
 HYPERFRAMES, PLAYWRIGHT, WHISPER = "0.10.80", "1.63.0", "1.2.1"
 # PyAV 19 dropped an argument that faster-whisper 1.2.1 still passes, so opening a media file crashes with it.
 PYTHON_PACKAGES = [f"faster-whisper=={WHISPER}", "av>=11,<19"]
+PICTURE_PACKAGES = ["pillow>=10.3,<13", "pillow-heif>=0.16,<2"]        # photos for ads, with the HEIC files iPhones make
 NODE_NEEDS = (22, 19)
 DEFAULT_MODEL = "small.en"
 
@@ -98,6 +99,17 @@ class Doctor:
         size = f", {(folder / 'model.bin').stat().st_size >> 20} MB" if ok else ""
         return Check("model", "Speech model", ok, f"{self.model}{size}" if ok else f"{self.model} not downloaded")
 
+    def pictures(self) -> Check:
+        python = venv_python(self.project)
+        if not python.is_file():
+            return Check("pictures", "Pillow", False, "not installed")
+        try:
+            version, heif = json.loads(run([python, "-c", "import json, PIL, pillow_heif as h; print(json.dumps([PIL.__version__, h.__version__]))"], timeout=90))
+        except Problem as problem:
+            words = problem.fix.splitlines()[-1] if problem.fix else str(problem)
+            return Check("pictures", "Pillow", False, "not installed" if "No module named" in words else f"does not start: {words}")
+        return Check("pictures", "Pillow", True, f"{version}, HEIC {heif}")
+
     def playwright(self) -> Check:
         try:
             found = ask_browser(self.project, {"task": "check"})
@@ -136,13 +148,12 @@ class Doctor:
         cli = self.tools / "node_modules" / "playwright" / "cli.js"
         run(["node", cli, "install", "chromium"], what="Playwright's browser download")
 
-    def install_whisper(self) -> None:
+    def install_python_packages(self, packages: List[str]) -> None:
         if sys.version_info < (3, 9):
-            raise Problem(f"Python {platform.python_version()} is too old for faster-whisper.", "Install Python 3.9 or newer from https://www.python.org")
-        folder = self.tools / "venv"
+            raise Problem(f"Python {platform.python_version()} is too old for this.", "Install Python 3.9 or newer from https://www.python.org")
         if not venv_python(self.project).is_file():
-            venv.EnvBuilder(with_pip=True, clear=True).create(str(folder))
-        run([venv_python(self.project), "-m", "pip", "install", "-q", "--disable-pip-version-check", *PYTHON_PACKAGES], what="pip install")
+            venv.EnvBuilder(with_pip=True, clear=True).create(str(self.tools / "venv"))
+        run([venv_python(self.project), "-m", "pip", "install", "-q", "--disable-pip-version-check", *packages], what="pip install")
 
     def install_model(self) -> None:
         """Hugging Face first; Google's copy of the same weights when that is blocked."""
@@ -169,7 +180,7 @@ class Doctor:
 
     def check_all(self) -> List[Check]:
         with ThreadPoolExecutor(4) as pool:
-            return list(pool.map(lambda check: check(), [self.ffmpeg, self.node, self.hyperframes, self.whisper, self.speech_model, self.playwright]))
+            return list(pool.map(lambda check: check(), [self.ffmpeg, self.node, self.hyperframes, self.whisper, self.speech_model, self.pictures, self.playwright]))
 
     def install_missing(self) -> List[Check]:
         before = {check.key: check for check in self.check_all()}
@@ -183,7 +194,9 @@ class Doctor:
                 self._try("playwright browser", self.install_browser)
 
         def python_side() -> None:
-            if not before["whisper"].ok and not self._try("faster-whisper", self.install_whisper):
+            if not before["pictures"].ok:
+                self._try("Pillow", lambda: self.install_python_packages(PICTURE_PACKAGES))
+            if not before["whisper"].ok and not self._try("faster-whisper", lambda: self.install_python_packages(PYTHON_PACKAGES)):
                 return
             if not before["model"].ok:
                 self._try("speech model", self.install_model)

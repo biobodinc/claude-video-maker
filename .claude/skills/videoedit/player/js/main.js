@@ -15,21 +15,23 @@ const STEPS = [
       const [peaks, preview] = await Promise.all([app.desk.peaks(), app.desk.film("work/preview.mp4"), document.fonts.load("500 12px Barlow"), document.fonts.load("600 13px 'Barlow Condensed'")]);
       return new RoughCut(app.desk, app.state, app.store, peaks, preview);
     } },
-  { id: "storyboard", name: "Storyboard", doc: "board", missing: "No storyboard yet. Claude draws it while you review the rough cut.", make: (app) => new Storyboard(app) },
+  { id: "storyboard", name: "Storyboard", doc: "board", missing: "No storyboard yet. Claude draws it while you review the rough cut.", missingAd: "No storyboard yet. Claude makes it from your pictures and words.", make: (app) => new Storyboard(app) },
   { id: "edit", name: "Edit", doc: "render", early: true, make: (app) => new Edit(app) },
 ];
 const SHAPES = { long: "16:9", short: "9:16" };
 
 class App {
   constructor(desk, state, before) {
-    const first = STEPS.find((step) => step.id === before.step) ?? STEPS.find((step) => !state[step.doc]?.approved) ?? STEPS.at(-1);
-    Object.assign(this, { desk, state, before, first, views: {}, format: before.format ?? "long" });
+    const ad = state.video.kind === "ad", steps = ad ? STEPS.filter((step) => step.doc !== "cuts") : STEPS;      // nobody talks in an ad, so there is nothing to cut
+    const first = steps.find((step) => step.id === before.step) ?? steps.find((step) => !state[step.doc]?.approved) ?? steps.at(-1);
+    Object.assign(this, { desk, state, before, ad, steps, first, views: {}, format: before.format ?? "long" });
     this.refresh = this.refresh.bind(this);
     if (state.cuts) this.store = watchSaving(new CutStore(desk, state), desk);
+    this.showWhere();
   }
 
   /** The step on screen. Without one in the address, the first that waits for them: they come to look at what is new. */
-  get step() { return STEPS.find((step) => `#${step.id}` === location.hash) ?? this.first; }
+  get step() { return this.steps.find((step) => `#${step.id}` === location.hash) ?? this.first; }
   get formats() { return this.state.board?.formats ?? Object.keys(SHAPES); }
   formatName(format) { return SHAPES[format]; }
 
@@ -46,10 +48,13 @@ class App {
   }
 
   async open() {
-    const { step, state, views } = this;
+    const { step, steps, state, views } = this;
     for (const other of Object.values(views)) if (other !== views[step.id]) other.hide?.();
     this.drawTabs();
-    if (!state[step.doc] && !(step.early && state.cuts)) return view.replaceChildren(el("p.empty", {}, step.missing ?? STEPS[0].missing));
+    if (!state[step.doc] && !(step.early && state[steps[0].doc])) {
+      const { missing, missingAd } = step.early ? steps[0] : step;
+      return view.replaceChildren(el("p.empty", {}, this.ad ? missingAd : missing));
+    }
     if (!views[step.id]) {
       views[step.id] = await step.make(this);
       if (views[step.id].notes) views[step.id].notes.draft = this.before.drafts?.[step.id];
@@ -71,10 +76,18 @@ class App {
   }
 
   drawTabs() {
-    tabs.replaceChildren(...STEPS.map((step) => {
+    tabs.replaceChildren(...this.steps.map((step) => {
       const doc = this.state[step.doc], mark = doc?.approved ? icon("tick") : doc ? el("i.dot", { title: "Waiting for you" }) : null;
       return el("button", { role: "tab", "aria-selected": String(step === this.step), onclick: () => (location.hash = step.id) }, step.name, mark);
     }));
+  }
+
+  /** An ad has no trims to save, only decisions: say where those are kept. */
+  showWhere() {
+    if (!this.ad) return;
+    const { desk, state } = this;
+    saved.textContent = `${desk.where}${state.board ? ` · version ${state.board.version}` : ""}`;
+    copy.hidden = !desk.hosted || Boolean(desk.doc);
   }
 
   key(event) {
@@ -102,6 +115,7 @@ class App {
       store.tell("saved");
     } else if (!store && state.cuts) this.store = watchSaving(new CutStore(this.desk, state), this.desk);
     for (const one of Object.values(this.views)) one.update?.(this.state);
+    this.showWhere();
     this.drawTabs();
     this.offerMissed();
     if (!this.views[this.step.id]) await this.open();
@@ -125,7 +139,7 @@ function watchSaving(store, desk) {
 }
 
 function listVideos(videos) {
-  if (!videos.length) return view.replaceChildren(el("p.empty", {}, "No videos yet. Put a recording in raw/ and ask Claude to edit it."));
+  if (!videos.length) return view.replaceChildren(el("p.empty", {}, "No videos yet. Put a recording in raw/, or a folder of pictures for an ad, and ask Claude to make the video."));
   view.replaceChildren(el("div.videos", {}, el("h2", {}, "Your videos"), videos.map((video) => el("a", { href: video.slug },
     el("strong", {}, video.title), el("span.soft.time", {}, clock(video.duration)),
     el("span", {}, video.approved.edit ? "Finished" : video.approved.board ? "Storyboard approved" : video.approved.cut ? "Rough cut approved" : "Waiting for your review")))));

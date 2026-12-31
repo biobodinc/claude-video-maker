@@ -16,13 +16,13 @@ from .core import FORMATS, Problem, Video, clock, memory_size
 from .doctor import hyperframes_command
 
 PARTS = ("lint", "runtime", "layout", "motion", "contrast")
-MEANT = {"canvas_covered"}                 # a field of colour over the speaker is the design
+MEANT = {"canvas_covered", "composition_file_too_large"}     # a field of colour over everything is the design, and nobody edits these pages by hand
 AGAIN = 0.8                                # seconds after everything has arrived, to look a second time
 
 
 def check(video: Video, names: Sequence[str] = ()) -> Dict[str, Any]:
     """Check the page of every beat, or of the ones named, in every format."""
-    drawing, easel = board.draw(video), board.Easel(video)
+    drawing, easel = board.draw(video), board.easel_of(video)
     there = [place["id"] for place in easel.placed]
     unknown = [name for name in names if name not in there]
     if unknown:

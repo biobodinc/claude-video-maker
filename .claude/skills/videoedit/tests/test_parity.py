@@ -14,7 +14,7 @@ import numpy as np
 
 SKILL = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SKILL))
-from engine import board, cutlist  # noqa: E402
+from engine import ads, board, cutlist  # noqa: E402
 
 FPS, FRAMES = Fraction(30000, 1001), 1800
 
@@ -24,6 +24,7 @@ const [cuts, beats] = await Promise.all([import(process.argv[1]), import(process
 const { words, sounds, cases, frames, fps } = JSON.parse(readFileSync(0, "utf8"));
 const middle = (a, b) => (Math.max(0, Math.floor(a / 0.01)) + 0.5) * 0.01;     // same answer as a flat level array
 console.log(JSON.stringify(cases.map(({ clips, op, a, b, bridge, plan, flag, state }) => {
+  if (op === "ad") return beats.laidOut(plan);
   if (op === "beats") return beats.resolve(plan, words, new cuts.Timeline(clips, fps), { w0001: "Fixed" });
   if (op === "without") return cuts.without(clips, a, b);
   if (op === "including") return cuts.including(clips, a, b, bridge);
@@ -76,7 +77,7 @@ class Parity(unittest.TestCase):
         level = np.zeros(int(float(FRAMES / FPS) * 100) + 5, np.float32)
         cases, expected = [], []
         for _ in range(3600):
-            clips, op = random_clips(rng), rng.choice(["without", "including", "cut", "restore", "answer", "words", "beats"])
+            clips, op = random_clips(rng), rng.choice(["without", "including", "cut", "restore", "answer", "words", "beats", "ad"])
             low, high = sorted(rng.sample(range(FRAMES), 2)) if op in ("without", "including") else sorted(rng.choices(range(len(words)), k=2))
             high = min(high, low + 6) if op in ("cut", "restore", "answer") else high
             flag = rng.choice([{"words": [words[low]["id"], words[high]["id"]]}, {"in": low * 9, "out": high * 9 + 30}]) if op == "answer" else None
@@ -85,6 +86,8 @@ class Parity(unittest.TestCase):
             breath = cutlist.Breath(words, sounds, level, float(FRAMES / FPS))
             timeline = cutlist.Timeline(clips, FPS)
             plan = [{"id": f"b{i + 1}", "anchor": {"word": word["id"]}} for i, word in enumerate(rng.sample(words, rng.randrange(1, 12)))]
+            if op == "ad":
+                plan = [{"id": beat["id"], "frames": rng.randrange(24, 200), "line": rng.choice(["", "Made to last."])} for beat in plan]
             playing = {w["id"] for w in timeline.words(words)}
             breath.learn([i for i, w in enumerate(words) if w["id"] in playing])
             answer = {"without": lambda: cutlist.without(clips, low, high),
@@ -92,6 +95,7 @@ class Parity(unittest.TestCase):
                       "cut": lambda: cutlist.cut_words(clips, breath, low, high, FPS, FRAMES),
                       "restore": lambda: cutlist.restore_words(clips, breath, low, high, FPS, FRAMES),
                       "answer": lambda: cutlist.answer(clips, breath, flag, state, FPS, FRAMES),
+                      "ad": lambda: ads.laid_out(plan),
                       "beats": lambda: board.resolve(plan, words, timeline, {"w0001": "Fixed"}),
                       "words": lambda: [[w["id"], w["text"], round(w["start"], 2), round(w["end"], 2), w["clip"]] for w in timeline.words(words, {"w0001": "Fixed"})]}[op]()
             cases.append({"clips": clips, "op": op, "a": low, "b": high, "bridge": bridge, "plan": plan, "flag": flag, "state": state})
@@ -103,7 +107,7 @@ class Parity(unittest.TestCase):
         for case, mine, theirs in zip(cases, expected, json.loads(reply.stdout)):
             if case["op"] == "words":       # times may round the other way in the last place
                 same = len(mine) == len(theirs) and all(a[:2] == b[:2] and a[4] == b[4] and abs(a[2] - b[2]) < 0.02 and abs(a[3] - b[3]) < 0.02 for a, b in zip(mine, theirs))
-            elif case["op"] == "beats":
+            elif case["op"] in ("beats", "ad"):
                 same = mine == theirs
             else:
                 same = [(c["id"], c["in"], c["out"]) for c in mine] == [(c["id"], c["in"], c["out"]) for c in theirs]

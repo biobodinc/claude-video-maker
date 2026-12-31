@@ -35,10 +35,11 @@ Do exactly what a note asks and nothing next to it. If you notice something else
 | "I filmed the missing shot" | It goes into `B-roll/` under the name the board gives, then `ve.py board my-video`. |
 | "Start with the other line" | If that line comes later in the recording, cut what is before it. Clips play in the order they were recorded; moving a line to the front isn't possible yet, so say so. |
 
-A change file has the form of a plan with only what differs. A beat's `visual` is replaced as a whole, so repeat the parts that stay:
+A change file has the form of a plan with only what differs. A `visual` without a `kind` changes only the parts it names, and `null` takes a part away. With a `kind` it replaces the whole visual:
 
 ```json
-{"beats": [{"id": "b6", "visual": {"kind": "stat", "number": 20, "suffix": " min", "label": "instead of two hours"}}]}
+{"beats": [{"id": "b6", "visual": {"number": 20}},
+           {"id": "b7", "visual": {"kind": "title", "text": "Two hours of work"}}]}
 ```
 
 `videos/my-video/storyboard.json` holds the visual as it is now. Read [visuals.md](visuals.md) before changing more than a word or two.
@@ -64,6 +65,8 @@ Use `--for-note` only for what that note asks for. Slipping another improvement 
 - A trim: the beats whose words changed. The ones after it move, but stay as they are.
 - Captions: every beat that has them. Colours, fonts or motion: all beats.
 - Loudness or subtitles: none.
+
+For an ad made from pictures, see the table in [ads.md](ads.md#changes).
 
 The last few versions of each clip are kept, so taking a change back costs nothing. The videos are joined again and compared with the recording at every cut after each render.
 

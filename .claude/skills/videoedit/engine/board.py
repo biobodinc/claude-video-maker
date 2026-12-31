@@ -12,8 +12,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
-from . import cutlist, rough, scenes, style
-from .core import FORMATS, IMAGE_TYPES, VIDEO_TYPES, Problem, Video, alone, clock, digest, fingerprint, load_json, now, save_json, say
+from . import ads, cutlist, rough, scenes, style
+from .core import FORMATS, IMAGE_TYPES, VIDEO_TYPES, Problem, Video, alone, changed_visual, clock, digest, fingerprint, load_json, merge, now, save_json, say
 from .doctor import ask_browser
 from .media import from_saved, moving, probe, still, surroundings
 from .takes import ends_sentence
@@ -110,6 +110,8 @@ def _divide(sentence, length) -> List[List[Dict[str, Any]]]:
 
 def save_plan(video: Video, plan: Dict[str, Any], change: bool = False, drop: Sequence[str] = (), note: str = "") -> Dict[str, Any]:
     """Make the board from a plan, or change only the beats a plan names. The words decide where each beat starts."""
+    if video.ad:
+        return ads.save_plan(video, plan, change, drop, note)
     words, old = video.need("transcript", f"Run: ve.py rough {video.slug}")["words"], video.read("storyboard")
     video.need("cuts", f"Run: ve.py rough {video.slug}")
     if change and not old:
@@ -120,7 +122,7 @@ def save_plan(video: Video, plan: Dict[str, Any], change: bool = False, drop: Se
         if key in plan:
             board[key] = plan[key]
     if "style" in plan:
-        board["style"] = _merge(board["style"], plan["style"])
+        board["style"] = merge(board["style"], plan["style"])
     beats = [beat for beat in board["beats"] if beat["id"] not in drop]
     unknown = [name for name in drop if name not in {beat["id"] for beat in board["beats"]}]
     if unknown:
@@ -153,7 +155,7 @@ def _read_beat(entry: Dict[str, Any], index: int, words: Sequence[Dict[str, Any]
         raise Problem(f"Beat {index} of the plan has no opening word.", 'Give it one, like "at": "w12". See them with: ve.py beats <video>')
     anchor = before["anchor"]["word"] if before and not entry.get("at") else _word(entry["at"], words, f"beat {index}")
     before = before or next((beat for beat in beats if beat["anchor"]["word"] == anchor), None)
-    visual = entry.get("visual") or (before or {}).get("visual") or {"kind": "talk"}
+    visual = changed_visual((before or {}).get("visual"), entry.get("visual")) or {"kind": "talk"}
     place = int(anchor[1:]) - 1
     return {"id": before["id"] if before else "", "anchor": {"word": anchor, "text": " ".join(word["text"] for word in words[place:place + 4])},
             "visual": _names(visual, words, f"beat {index}"), "why": str(entry.get("why", (before or {}).get("why", "")))[:400]}
@@ -190,7 +192,7 @@ def _mentioned(board: Dict[str, Any]) -> set:
 def follow(video: Video) -> None:
     """After a second transcription words have new IDs: point every beat at the same words again."""
     board = video.read("storyboard")
-    if not board:
+    if not board or video.ad:
         return
     words, plain = video.need("transcript", "")["words"], lambda text: "".join(letter for letter in text.lower() if letter.isalnum())
 
@@ -214,10 +216,6 @@ def follow(video: Video) -> None:
     order = {word["id"]: word for word in words}
     board["heard"] = {name: [order[name]["text"], order[name]["start"]] for name in sorted(_mentioned(board))}
     video.write("storyboard", board)
-
-
-def _merge(old: Dict[str, Any], new: Dict[str, Any]) -> Dict[str, Any]:
-    return {**old, **{key: _merge(old[key], value) if isinstance(value, dict) and isinstance(old.get(key), dict) else value for key, value in new.items()}}
 
 
 def _check(video: Video, board: Dict[str, Any], words: Sequence[Dict[str, Any]]) -> None:
@@ -268,6 +266,8 @@ def footage_file(video: Video, visual: Dict[str, Any]) -> Optional[Path]:
 
 def wanted(video: Video) -> Optional[List[Any]]:
     """What the stills have to be drawn from: cut version, board version and the footage in B-roll/. None without a storyboard."""
+    if video.ad:
+        return ads.wanted(video)
     cuts, board = video.read("cuts"), video.read("storyboard")
     if not cuts or not board:
         return None
@@ -317,8 +317,14 @@ def find_face(video: Video) -> List[float]:
 
 # ---------------------------------------------------------------- drawing the stills
 
+def easel_of(video: Video) -> Any:
+    """The right easel for this video. Both kinds answer to the same names."""
+    return ads.Easel(video) if video.ad else Easel(video)
+
+
 class Easel:
     """Everything needed to build scenes for one video at its current cut and board."""
+    lacks = "Missing footage"
 
     def __init__(self, video: Video) -> None:
         self.video, self.meta = video, video.meta
@@ -352,10 +358,36 @@ class Easel:
         media = self.media(path)
         return scenes.Footage(name, media.width, media.height, tuple(visual.get("media_focus", (0.5, 0.5))))  # type: ignore[arg-type]
 
+    def remarks(self) -> List[str]:
+        return []
+
+    def missing(self, visual: Dict[str, Any]) -> str:
+        return missing(self.video, visual)
+
+    def advice(self, beat: scenes.Beat, visual: Dict[str, Any]) -> List[str]:
+        return _advice(self, beat, visual, footage_file(self.video, visual))
+
+    def sketch(self, place: Dict[str, Any], name: str) -> Tuple[scenes.Scene, Dict[str, Tuple[str, Callable[[Path], Any]]]]:
+        """The scene for a still, and for each file its page uses the name it is kept under and how to make it."""
+        video, beat, visual, recording = self.video, self.beat(place), self.visual(place["id"]), from_saved(self.meta["source"])
+        path = footage_file(video, visual)
+        shot = ("media.jpg" if moving(path, self.media(path)) else "media.png") if path else ""
+        take, media = self.take("take.jpg", visual), self.roll(shot, path, visual) if path else None
+        scene = scenes.build(beat, visual, self.board["style"], name, take, media, still=True)
+        frame = self.timeline.to_source(place["from"] + int(scene.settled * float(video.fps)))
+        second = (frame - 0.5) / float(video.fps)
+        files: Dict[str, Tuple[str, Callable[[Path], Any]]] = {"take.jpg": (f"take-{frame}-{GRAB}.jpg", lambda out: still(video.source, second, out, STILL_BOX, recording))}
+        if "assets/around.png" in scene.html:
+            files["around.png"] = (f"around-{frame}-{GRAB}.png", lambda out: surroundings(video.source, second, out, recording))
+        if path:
+            moment = min(float(visual.get("start", 0)) + scene.settled, max(0.0, self.media(path).duration - 0.1)) if shot.endswith("jpg") else 0.0
+            files[shot] = (f"media-{digest(GRAB, fingerprint(path), round(moment, 2))}{Path(shot).suffix}", lambda out: still(path, moment, out, STILL_BOX, self.media(path)))
+        return scene, files
+
 
 def start_of(video: Video, name: str) -> float:
     """The second of the edit at which a beat opens."""
-    easel = Easel(video)
+    easel = easel_of(video)
     place = next((place for place in easel.placed if place["id"] == name), None)
     if not place:
         raise Problem(f"There is no beat {name} playing.", "Beats: " + ", ".join(place["id"] for place in easel.placed))
@@ -364,37 +396,27 @@ def start_of(video: Video, name: str) -> float:
 
 def draw(video: Video) -> Dict[str, Any]:
     """Bring every still up to date with the cut and the board. Only what changed is drawn again."""
+    if video.ad:
+        ads.make_ready(video)
     with alone(video.work / "board.lock"):
         return _draw(video)
 
 
 def _draw(video: Video) -> Dict[str, Any]:
-    source = wanted(video)
-    easel, pages, recording = Easel(video), video.work / "pages", from_saved(video.meta["source"])
+    source, easel, pages = wanted(video), easel_of(video), video.work / "pages"
     style.put_assets(video.project, pages / "assets", easel.board["style"])
     grabs: Dict[Path, Callable[[Path], Any]] = {}
     shots, entries, notes = [], {}, drawn(video).get("notes", {})
     for place in easel.placed:
-        beat, visual, path = easel.beat(place), easel.visual(place["id"]), footage_file(video, easel.beats[place["id"]]["visual"])
-        entry = {"line": place["line"], "frames": beat.frames, "missing": missing(video, visual), "advice": _advice(easel, beat, visual, path), "stills": {}, "moves": {}, "settled": {}}
+        beat, visual = easel.beat(place), easel.visual(place["id"])
+        entry = {"line": place["line"], "frames": beat.frames, "missing": easel.missing(visual), "advice": easel.advice(beat, visual), "stills": {}, "moves": {}, "settled": {}}
         for name in easel.board["formats"]:
-            shot = ("media.jpg" if moving(path, easel.media(path)) else "media.png") if path else ""
-            take, media = easel.take("take.jpg", visual), easel.roll(shot, path, visual) if path else None
-            scene = scenes.build(beat, visual, easel.board["style"], name, take, media, still=True)
-            frame = easel.timeline.to_source(place["from"] + int(scene.settled * float(video.fps)))
+            scene, files = easel.sketch(place, name)
             entry["moves"][name] = scene.moves
             entry["advice"] += [line for line in scene.advice if line not in entry["advice"]]
-            files, second = {"take.jpg": f"take-{frame}-{GRAB}.jpg"}, (frame - 0.5) / float(video.fps)
-            grabs[pages / "assets" / files["take.jpg"]] = lambda out, at=second: still(video.source, at, out, STILL_BOX, recording)
-            if "assets/around.png" in scene.html:
-                files["around.png"] = f"around-{frame}-{GRAB}.png"
-                grabs[pages / "assets" / files["around.png"]] = lambda out, at=second: surroundings(video.source, at, out, recording)
-            if path:
-                moment = min(float(visual.get("start", 0)) + scene.settled, max(0.0, easel.media(path).duration - 0.1)) if shot.endswith("jpg") else 0.0
-                files[shot] = f"media-{digest(GRAB, fingerprint(path), round(moment, 2))}{Path(shot).suffix}"
-                grabs[pages / "assets" / files[shot]] = lambda out, path=path, at=moment: still(path, at, out, STILL_BOX, easel.media(path))
             page = scene.html
-            for plain, exact in files.items():
+            for plain, (exact, make) in files.items():
+                grabs[pages / "assets" / exact] = make
                 page = page.replace(f"assets/{plain}", f"assets/{exact}")
             still_name = f"{beat.id}-{name}-{digest(page, scene.settled)}.jpg"
             entry["stills"][name], entry["settled"][name] = still_name, scene.settled
@@ -416,7 +438,7 @@ def _draw(video: Video) -> Dict[str, Any]:
     result = {"at": now(), "from": source, "beats": entries, "notes": notes}
     save_json(video.work / "board.json", result)
     _tidy(video.work / "board", {name for entry in entries.values() for name in entry["stills"].values()})
-    _tidy(pages / "assets", {path.name for path in grabs}, "take-*", "around-*", "media-*")
+    _tidy(pages / "assets", {path.name for path in grabs}, "take-*", "around-*", "media-*", "picture-*")
     return result
 
 
@@ -450,6 +472,8 @@ def _advice(easel: Easel, beat: scenes.Beat, visual: Dict[str, Any], path: Optio
 
 def describe_split(video: Video) -> str:
     """The suggested beats with every word's ID, ready to plan against."""
+    if video.ad:
+        return ads.describe(video)
     words, cuts = video.need("transcript", f"Run: ve.py rough {video.slug}")["words"], video.need("cuts", f"Run: ve.py rough {video.slug}")
     lines = []
     for index, group in enumerate(suggest(words, rough.timeline_of(video, cuts), cuts["spelling"]), 1):
@@ -460,6 +484,8 @@ def describe_split(video: Video) -> str:
 
 def skeleton(video: Video) -> Dict[str, Any]:
     """The suggested split as a plan to fill in."""
+    if video.ad:
+        return ads.skeleton(video)
     words, cuts = video.need("transcript", "")["words"], video.need("cuts", "")
     groups = suggest(words, rough.timeline_of(video, cuts), cuts["spelling"])
     return {"beats": [{"at": f"w{int(group[0]['id'][1:])}", "line": " ".join(word["text"] for word in group), "visual": {"kind": "talk"}, "why": ""} for group in groups]}
@@ -471,16 +497,17 @@ def _moves(moves: Dict[str, str]) -> List[str]:
 
 
 def describe(video: Video, drawing: Dict[str, Any]) -> str:
-    easel, lines, rate = Easel(video), [], float(video.fps)
+    easel, lines, rate = easel_of(video), [], float(video.fps)
     for number, place in enumerate(easel.placed, 1):
         entry, beat = drawing["beats"][place["id"]], easel.beats[place["id"]]
-        lines.append(f"{number:>2}. {place['id']:<4} {clock(place['from'] / rate)}  {(place['to'] - place['from']) / rate:.1f} s  {beat['visual']['kind']}: “{place['line']}”")
+        lines.append(f"{number:>2}. {place['id']:<4} {clock(place['from'] / rate)}  {(place['to'] - place['from']) / rate:.1f} s  {beat['visual']['kind']}" + (f": “{place['line']}”" if place["line"] else ""))
         lines += [f"        {text}" for text in _moves(entry["moves"])]
-        lines += [f"      ! Missing footage: {entry['missing']}"] if entry["missing"] else []
+        lines += [f"      ! {easel.lacks}: {entry['missing']}"] if entry["missing"] else []
         lines += [f"      ! {line}" for line in entry["advice"]]
     resting = [beat["id"] for beat in easel.board["beats"] if beat["id"] not in drawing["beats"]]
     if resting:
         lines.append(f"Resting, because all their words are trimmed: {', '.join(resting)}")
+    lines += [f"! {line}" for line in easel.remarks()]
     gone = sum(bool(entry["missing"]) for entry in drawing["beats"].values())
-    lines.append(f"{len(easel.placed)} beats, {easel.timeline.seconds:.1f} s, version {easel.board['version']}, " + ("approved" if easel.board["approved"] else "not approved yet") + (f", {gone} with missing footage" if gone else "") + ".")
+    lines.append(f"{len(easel.placed)} beats, {easel.timeline.seconds:.1f} s, version {easel.board['version']}, " + ("approved" if easel.board["approved"] else "not approved yet") + (f", {gone} {'still without a picture' if video.ad else 'with missing footage'}" if gone else "") + (f", {easel.summary()}" if video.ad else "") + ".")
     return "\n".join(lines)

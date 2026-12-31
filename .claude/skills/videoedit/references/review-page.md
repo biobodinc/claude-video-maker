@@ -1,6 +1,6 @@
 # The player as a private page
 
-For someone who can't open an address on this computer: in a cloud session, or when they are on a phone. It is the same player with the same three stages. They can trim, write notes and approve on it. Drawing stills again and rendering need you.
+For someone who can't open an address on this computer: in a cloud session, or when they are on a phone. It is the same player with the same stages: three for a recording, two for an ad made from pictures. They can trim, write notes and approve on it. Drawing stills again and rendering need you.
 
 1. [Put it up](#put-it-up)
 2. [Tell them](#tell-them)

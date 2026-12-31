@@ -1,0 +1,32 @@
+
+/* ---------------------------------------------------------------- only in ads */
+
+/* type on any colour: --field is what it stands on, --on its ink, --mark the block behind a stressed word */
+.on-own{background:var(--field)}
+.ink-own{color:var(--on);--em:var(--mark);--em-ink:var(--mark-ink)}
+.window{background:none}
+.stack{display:flex;flex-direction:column;align-items:flex-start}
+.stack.strips-on{gap:0}
+
+/* type over a photo: the headline and its small line, each on strips from the edge of the picture */
+.strips.own .mask{background:var(--field)}
+.small .mask{padding:.3em .55em .34em var(--edge)}
+
+/* lists */
+.rows{display:flex;flex-direction:column;align-items:flex-start;line-height:1.02}
+.rows .row{display:flex;gap:.42em;align-items:first baseline}
+.rows .dot{flex:none;width:.34em;height:.34em;background:var(--mark);transform:translateY(-.13em)}
+.rows .mask{width:auto}
+.rows .mask>span{display:block;white-space:normal}
+
+/* prices */
+.prices{display:flex;align-items:center;flex-wrap:nowrap;white-space:pre;line-height:.92}
+.prices.high{flex-direction:column;align-items:flex-start;gap:.1em}
+.prices .was{position:relative;font-size:.5em;margin-right:.55em;opacity:.86}
+.prices.high .was{font-size:.34em}
+.prices .was i{position:absolute;left:-.1em;right:-.1em;top:50%;height:.11em;margin-top:-.03em;background:var(--mark);transform-origin:left;rotate:-7deg}
+.prices .now{background:var(--mark);color:var(--mark-ink);padding:.05em .16em .1em;margin-left:-.02em;transform-origin:left center}
+.tag{padding:.12em .3em .16em;line-height:1;white-space:pre;transform-origin:left bottom}
+
+/* the closing card */
+.address{background:var(--mark);color:var(--mark-ink);padding:.24em .5em .3em;line-height:1.1;white-space:pre}

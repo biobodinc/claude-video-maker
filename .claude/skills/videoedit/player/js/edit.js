@@ -57,10 +57,10 @@ export class Edit {
 
   /** What has to happen before there is a video. */
   showGates() {
-    const { cuts, board, jobs } = this.app.state, busy = working(jobs), ready = cuts?.approved && board?.approved;
+    const { cuts, board, jobs } = this.app.state, { ad } = this.app, busy = working(jobs), ready = (ad || cuts?.approved) && board?.approved;
     const gate = (done, name, link) => el(`li${done ? ".done" : ""}`, {}, done ? icon("tick") : el("i"), done ? `${name} approved` : [`${name} `, el("a", { href: link }, "needs your approval")]);
     this.waiting.replaceChildren(el("h2", {}, ready ? "Ready to render" : "Rendering waits for you"),
-      el("ol.gates", {}, gate(cuts?.approved, "Rough cut", "#rough-cut"), board ? gate(board.approved, "Storyboard", "#storyboard") : el("li", {}, el("i"), "Storyboard: Claude is drawing it")),
+      el("ol.gates", {}, !ad && gate(cuts?.approved, "Rough cut", "#rough-cut"), board ? gate(board.approved, "Storyboard", "#storyboard") : el("li", {}, el("i"), "Storyboard: Claude is drawing it")),
       ...(ready && !this.desk.hosted && !busy ? [el("button.main", { onclick: () => this.render() }, "Render both videos")] : []));
   }
 
@@ -73,18 +73,20 @@ export class Edit {
 
   /** One line on top when the video on screen is not the newest, or a render is running. */
   showNews() {
+    const { ad, store } = this.app, what = ad ? "The storyboard" : "The cut or the storyboard";
     const { render, changes, jobs, progress } = this.app.state, failed = jobs?.render?.state === "failed" && jobs.render.problem;
     const say = (...content) => (this.news.replaceChildren(...content), (this.news.hidden = !content.length));
     if (progress || working(jobs)) {
-      const { what = "Starting", done = 0, total = 0 } = progress ?? {};
-      return say(el("p", {}, `${what}${total ? `: ${done} of ${plural(total, "clip")}` : "…"}`), el("progress", total ? { max: total, value: done } : {}));
+      const { what: doing = "Starting", done = 0, total = 0 } = progress ?? {};
+      return say(el("p", {}, `${doing}${total ? `: ${done} of ${plural(total, "clip")}` : "…"}`), el("progress", total ? { max: total, value: done } : {}));
     }
-    if (this.desk.hosted) return this.app.store.cuts.version === this.desk.pack.base.cut && !changes?.differs ? say() : say(el("p", {}, "The cut or the storyboard changed after this video was made. Claude renders the changed beats once you tell it."));
+    if (this.desk.hosted) return (ad || store.cuts.version === this.desk.pack.base.cut) && !changes?.differs ? say() : say(el("p", {}, `${what} changed after this video was made. Claude renders the changed beats once you tell it.`));
     if (failed) return say(el("p", {}, `The last render stopped: ${failed}`), el("button.small", { onclick: () => this.render() }, "Try again"));
     if (!render || !changes?.differs) return say();
     const names = changes.beats.map((id) => this.number(id, render.beats)).filter(Boolean), some = names.length && names.length === changes.beats.length;
-    say(el("p", {}, `The cut or the storyboard changed after this video was made. ${!changes.beats.length ? "Nothing has to be rendered, only joined again." : some ? `Only beat${names.length > 1 ? "s" : ""} ${listed(names)} will be rendered again.` : `${plural(changes.beats.length, "beat")} will be rendered.`}`),
-      el("button.small", { onclick: () => this.render() }, "Make the new version"));
+    const { cuts, board } = this.app.state, waits = !ad && !cuts?.approved ? ["#rough-cut", "Approve the rough cut first"] : !board?.approved ? ["#storyboard", "Approve the storyboard first"] : null;
+    say(el("p", {}, `${what} changed after this video was made. ${!changes.beats.length ? "Nothing has to be rendered, only joined again." : some ? `Only beat${names.length > 1 ? "s" : ""} ${listed(names)} will be rendered again.` : `${plural(changes.beats.length, "beat")} will be rendered.`}`),
+      waits ? el("a", { href: waits[0] }, waits[1]) : el("button.small", { onclick: () => this.render() }, "Make the new version"));
   }
 
   showVerdict() {
@@ -100,8 +102,10 @@ export class Edit {
   showSync() {
     const reports = Object.entries(this.app.state.render.sync), wrong = reports.flatMap(([format, report]) => report.seams.filter((seam) => !seam.ok).map((seam) => ({ ...seam, format })));
     const places = Math.max(...reports.map(([, report]) => report.seams.length)), names = reports.map(([format]) => this.app.formatName(format)).join(" and ");
-    this.sync.replaceChildren(el("h3", {}, wrong.length ? `Out of step in ${plural(wrong.length, "place")}` : "In step at every cut"),
-      el("p.soft", {}, `Picture and sound were compared with the recording at ${plural(places, "place")}, every cut and beat edge, in ${names}.`),
+    const { ad } = this.app, music = reports.some(([, report]) => report.heard);
+    this.sync.replaceChildren(el("h3", {}, wrong.length ? `Out of step in ${plural(wrong.length, "place")}` : ad ? "In step at every beat" : "In step at every cut"),
+      el("p.soft", {}, ad ? `Checked at the start and end of every beat, ${plural(places, "place")}, in ${names}: ${music ? "the picture changes on the exact frame, and the music plays from where it should" : "the picture changes on the exact frame. There is no sound"}.`
+        : `Picture and sound were compared with the recording at ${plural(places, "place")}, every cut and beat edge, in ${names}.`),
       ...(wrong.length ? [el("ol.joins", {}, wrong.map((seam) => el("li.bad", {}, el("b", {}, this.app.formatName(seam.format)), el("span.time", {}, clock(seam.at)), el("span", {}, seam.note), el("button.small.plain", { onclick: () => this.seek(Math.max(0, seam.at - 1)), "aria-label": "Go there" }, icon("play")))))] : []));
   }
 

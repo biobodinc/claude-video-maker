@@ -18,7 +18,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from fractions import Fraction
 from pathlib import Path
-from typing import Any, BinaryIO, Dict, Iterator, List, Optional, Sequence
+from typing import Any, BinaryIO, Dict, Iterator, List, Optional, Sequence, Tuple
 
 ENGINE = Path(__file__).resolve().parent
 SKILL = ENGINE.parent
@@ -27,6 +27,9 @@ RAW, REFERENCES, BROLL, VIDEOS = "raw", "references", "B-roll", "videos"
 TEST_CLIP = "test-clip.mp4"
 VIDEO_TYPES = {".mp4", ".mov", ".m4v", ".mkv", ".webm", ".avi", ".mts", ".m2ts", ".mpg", ".mpeg", ".wmv", ".flv", ".3gp"}
 IMAGE_TYPES = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".avif", ".bmp"}
+PICTURE_TYPES = IMAGE_TYPES | {".heic", ".heif", ".tif", ".tiff", ".svg"}      # what an ad can show, read by pictures.py
+MUSIC_TYPES = {".mp3", ".wav", ".m4a", ".aac", ".flac", ".ogg", ".opus", ".aif", ".aiff"}
+TEXT_TYPES = {".txt", ".md"}
 AUDIO_RATE = 48000
 
 FORMATS: Dict[str, Dict[str, Any]] = {
@@ -93,8 +96,26 @@ class Project:
 
     def new_recordings(self) -> List[Path]:
         """Recordings that no video was made from yet. The clip that came with the project is only for the smoke test."""
-        used = {(load_json(path) or {}).get("source", {}).get("path") for path in self.videos.glob("*/video.json")}
-        return [path for path in sorted(self.raw.rglob("*")) if path.suffix.lower() in VIDEO_TYPES and path.name != TEST_CLIP and self.relative(path) not in used]
+        made = [load_json(path) or {} for path in self.videos.glob("*/video.json")]
+        used, folders = {one.get("source", {}).get("path") for one in made}, {self.absolute(place) for one in made for place in one.get("material", [])} - {self.raw}
+        return [path for path in sorted(self.raw.rglob("*")) if path.suffix.lower() in VIDEO_TYPES and path.name != TEST_CLIP and self.relative(path) not in used
+                and not folders.intersection(path.parents)]                    # a phone saves a short film beside some photos, and those belong to the ad
+
+    def new_albums(self) -> List[Tuple[Path, int]]:
+        """Folders of pictures in raw/ that no ad was made from yet, with how many each holds. Loose pictures count as raw/ itself."""
+        used = {file for path in self.videos.glob("*/video.json") for place in (load_json(path) or {}).get("material", []) for file in self.files_in(self.absolute(place))}
+        found: Dict[Path, int] = {}
+        for path in sorted(self.raw.rglob("*")):
+            if path.suffix.lower() in PICTURE_TYPES and path.is_file() and not path.name.startswith(".") and path not in used:
+                place = self.raw / path.relative_to(self.raw).parts[0] if path.parent != self.raw else self.raw
+                found[place] = found.get(place, 0) + 1
+        return list(found.items())
+
+    def files_in(self, place: Path) -> List[Path]:
+        """What an ad gets when it is given this place: a file, or everything in a folder. Of raw/ itself only the loose files, since its folders belong to others."""
+        if place.is_file():
+            return [place]
+        return [path for path in (place.glob("*") if place == self.raw else place.rglob("*")) if path.is_file() and not path.name.startswith(".")]
 
     def find_media(self, wanted: str, folder: Path, kinds: set) -> Path:
         """Find a file the way a person names it: a path, a file name, or part of one."""
@@ -205,6 +226,7 @@ class Video:
     """One video's own folder. Footage choices, cut list, storyboard and notes never leave it."""
 
     DOCS = ("video", "transcript", "cuts", "storyboard", "notes", "joins", "render", "page")
+    SPOKEN = ("transcript", "cuts", "joins")                    # what only a recording has
 
     def __init__(self, project: Project, slug: str) -> None:
         self.project, self.slug = project, slug
@@ -217,7 +239,7 @@ class Video:
         if slug is None:
             if len(names) != 1:
                 raise Problem("Which video?" if names else "No videos yet.",
-                              "Videos: " + ", ".join(names) if names else "Start one: ve.py new <file in raw/>")
+                              "Videos: " + ", ".join(names) if names else "Start one: ve.py new <recording in raw/>, or ve.py ad <folder of pictures in raw/>")
             slug = names[0]
         slug = slug.strip("/").split("/")[-1]
         if slug not in names:
@@ -242,8 +264,11 @@ class Video:
     def need(self, name: str, hint: str) -> Any:
         data = self.read(name)
         if data is None:
-            raise Problem(f"“{self.slug}” has no {name} yet.", hint)
+            raise self.unspoken() if name in self.SPOKEN and self.ad else Problem(f"“{self.slug}” has no {name} yet.", hint)
         return data
+
+    def unspoken(self) -> Problem:
+        return Problem(f"“{self.slug}” is an ad made from pictures. Nobody talks in it, so there is no rough cut.", f"It starts with its storyboard: ve.py beats {self.slug}")
 
     def write(self, name: str, data: Any) -> None:
         save_json(self.doc(name), data)
@@ -268,10 +293,17 @@ class Video:
 
     @property
     def meta(self) -> Dict[str, Any]:
-        return self.need("video", "Start it with: ve.py new <file in raw/>")
+        return self.need("video", "Start it with: ve.py new <recording in raw/>, or ve.py ad <folder of pictures in raw/>")
+
+    @property
+    def ad(self) -> bool:
+        """Made from pictures and words (ads.py) instead of from a recording."""
+        return (self.read("video") or {}).get("kind") == "ad"
 
     @property
     def source(self) -> Path:
+        if self.ad:
+            raise self.unspoken()
         path = self.project.absolute(self.meta["source"]["path"])
         if not path.is_file():
             raise Problem(f"The original recording is missing: {path}", "Put it back, or point video.json at its new place.")
@@ -282,8 +314,8 @@ class Video:
         return Fraction(self.meta["fps"])
 
     def check_original(self) -> None:
-        """The recording must be byte-for-byte what we started from; every cut depends on it."""
-        if fingerprint(self.source) != self.meta["source"]["fingerprint"]:
+        """The recording must be byte-for-byte what we started from; every cut depends on it. An ad's pictures may change: their clips are made again."""
+        if not self.ad and fingerprint(self.source) != self.meta["source"]["fingerprint"]:
             raise Problem("The original recording changed since this edit began.",
                           "Restore the original file, or start a new video from the changed one.")
 
@@ -385,6 +417,18 @@ def tree(root: Path, skip: Sequence[str] = (), deepest: int = 3) -> str:
 
     walk(root, "", 1)
     return "\n".join(lines)
+
+
+def merge(old: Dict[str, Any], new: Dict[str, Any]) -> Dict[str, Any]:
+    """New settings over old ones, however deep."""
+    return {**old, **{key: merge(old[key], value) if isinstance(value, dict) and isinstance(old.get(key), dict) else value for key, value in new.items()}}
+
+
+def changed_visual(old: Optional[Dict[str, Any]], new: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """What a beat shows after a change. A visual that says its kind is a whole new one. Without a kind only the parts it names change, and null takes a part away."""
+    if not old or not new or new.get("kind"):
+        return new or old or {}
+    return {key: value for key, value in merge(old, new).items() if value is not None}
 
 
 def say(line: str = "") -> None:

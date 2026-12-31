@@ -62,6 +62,8 @@ What the join check says, and what helps:
 | "w0094 is outside this beat" | An `at` or `stress` names a word that belongs to the beat before or after. Move it, or move the beat. |
 | Something is in the wrong place in one shape only | `ve.py check <name> --beat b4` says what overlaps. For cropped footage set `media_focus`. |
 | Stills are from before the last trim | `ve.py board <name>` draws what changed. |
+| "“shop” is an ad made from pictures" | An ad has no recording, so `rough`, `trim`, `words` and `joins` don't apply to it. It starts with `ve.py beats`. |
+| "can't be read as a picture" | The file is damaged, or not what its name says. Ask for it again; a screenshot of it will do for a small one. |
 
 ## The render
 
@@ -87,7 +89,7 @@ It takes about three to four times the length of the video on a laptop with four
 Say so early instead of working around it:
 
 - Clips play in the order they were recorded. A line can't be moved to the front.
-- One recording per video, with one voice track. No second camera, no music, no sound effects.
+- One recording per video, with one voice track. No second camera, no music, no sound effects. Only an ad made from pictures has music, and it has no voice: see [ads.md](ads.md#what-it-cant-do).
 - Two people talking over each other, or music under the voice, make cuts unreliable. Expect more flags.
 - Recordings above 30 frames per second are edited at half their rate, because motion graphics take twice as long otherwise.
 - Automatic decisions about what is a retake follow the words. Whether a take is the better performance is up to them.

@@ -5,6 +5,9 @@ The finished file is compared with the recording itself, never with our own arit
            where they should be, by undoing the zoom and position the page gave them;
   sound    a stretch of the finished sound is slid along the recording's own sound until it fits.
 Graphics on top of the speaker are ignored: a pixel that fits no frame at all is not footage.
+
+An ad has no recording to be in step with. There the finished file is compared with the clips it was joined
+from, on both sides of every place where two of them meet, and its sound with the music's own file.
 """
 from __future__ import annotations
 
@@ -24,10 +27,13 @@ SHRINK = 4                                 # compare at a quarter of the size: p
 OVERLAY = 26                               # grey levels off at every lag: something is drawn over the speaker here
 REACH = 0.08                               # seconds the sound is slid either way
 WINDOW = 1.2                               # seconds of sound compared either side
+SAME = 0.6                                 # grey levels two decodes of one frame may differ by
 
 
 def check(video: Video, easel: Any, clips: Sequence[Any], path: Path, level: Dict[str, Any]) -> Dict[str, Any]:
     """Every seam of one finished file. `wrong` counts the ones that are out of step."""
+    if video.ad:
+        return _check_ad(video, easel, clips, path)
     timeline, fps = easel.timeline, video.fps
     _count(path, timeline.frames, float(fps))
     picture = _Pictures(video, easel, clips, path)
@@ -52,11 +58,49 @@ def check(video: Video, easel: Any, clips: Sequence[Any], path: Path, level: Dic
     return {"seams": found, "wrong": sum(not seam["ok"] for seam in found), "cuts": len(joins), "seen": sum(seam["picture"] is not None for seam in found), "heard": sum(seam["sound_ms"] is not None for seam in found)}
 
 
+def _check_ad(video: Video, easel: Any, clips: Sequence[Any], path: Path) -> Dict[str, Any]:
+    """The frames either side of every beat edge are the ones their clips end and begin with, and the music is where it should be."""
+    rate, frames, music = float(video.fps), easel.timeline.frames, easel.board.get("music")
+    _count(path, frames, rate)
+    size = tuple(FORMATS[clips[0].format][side] // SHRINK for side in ("width", "height"))
+    ends = [*(place["from"] for place in easel.placed), frames]
+    finished, song = read_sound(path), read_sound(video.project.absolute(music["file"])) if music else None
+
+    def judge(index: int) -> bool:
+        """Does the picture change clips exactly here?"""
+        here, sides = ends[index], []
+        if index:
+            count = min(2, here - ends[index - 1])
+            sides.append((here - count, count, clips[index - 1], here - ends[index - 1] - count))
+        if index < len(clips):
+            sides.append((here, min(2, ends[index + 1] - here), clips[index], 0))
+        for at, count, clip, inside in sides:
+            shown, meant = _frames(path, at, count, rate, size), _frames(video.cache / clip.file, inside, count, rate, size)
+            if shown.shape != meant.shape or np.abs(shown - meant).mean(axis=(1, 2)).max() > SAME:
+                return False
+        return True
+
+    with ThreadPoolExecutor(4) as pool:
+        right = list(pool.map(judge, range(len(ends))))
+    found = []
+    for index, frame in enumerate(ends):
+        late, notes = _music_offset(finished, song, music["start"], frame / rate, frames / rate) if music else None, []
+        if not right[index]:
+            notes.append("the picture does not change on the right frame")
+        if late is not None and abs(late) > 0.5 / rate:
+            notes.append(f"the music is {abs(late) * 1000:.0f} ms {'late' if late > 0 else 'early'}")
+        found.append({"frame": frame, "at": round(frame / rate, 3), "kind": "start" if not index else "end" if frame == frames else "beat", "beat": clips[index].beat if index < len(clips) else "",
+                      "picture": 0 if right[index] else None, "sound_ms": None if late is None else round(late * 1000, 1), "ok": not notes, "note": "; ".join(notes)})
+    return {"seams": found, "wrong": sum(not seam["ok"] for seam in found), "cuts": 0, "seen": len(found), "heard": sum(seam["sound_ms"] is not None for seam in found), "ad": True}
+
+
 def sentence(report: Dict[str, Any]) -> str:
     seams = report["seams"]
     if report["wrong"]:
         return f"{report['wrong']} of {len(seams)} places out of step"
     worst = max((abs(seam["sound_ms"]) for seam in seams if seam["sound_ms"] is not None), default=0.0)
+    if report.get("ad"):
+        return f"In step at all {len(seams)} places: every beat starts and ends on its exact frame" + (f", music within {max(1.0, worst):.0f} ms" if report["heard"] else "")
     hidden = len(seams) - report["seen"]
     return (f"In step at all {len(seams)} places ({report['cuts']} cuts, {len(seams) - report['cuts']} beat edges): picture on the exact frame, sound within {max(1.0, worst):.0f} ms"
             + (f". At {hidden} of them a graphic or B-roll covers the speaker, so only the sound could be compared" if hidden else ""))
@@ -198,6 +242,12 @@ def _sound_offset(finished: np.ndarray, recording: np.ndarray, timeline: Any, fr
                 if offset is not None:
                     found.append(offset)
     return max(found, key=abs) if found else None
+
+
+def _music_offset(finished: np.ndarray, song: np.ndarray, start: float, at: float, length: float) -> Optional[float]:
+    """The same for an ad's music, which plays through from its starting point."""
+    found = [_slide(finished, low, song, start + low, high - low) for low, high in ((max(0.0, at - WINDOW), at), (at, min(length, at + WINDOW))) if high - low >= 0.25]
+    return max((offset for offset in found if offset is not None), key=abs, default=None)
 
 
 def _slide(finished: np.ndarray, at: float, recording: np.ndarray, source: float, length: float) -> Optional[float]:

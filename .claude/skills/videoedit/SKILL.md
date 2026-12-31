@@ -1,12 +1,19 @@
 ---
 name: videoedit
-description: Turns a raw recording of someone talking into finished 16:9 and 9:16 videos in three reviewed stages (rough cut, storyboard, edit), with a player where the person trims, leaves timestamped notes and approves. Use it whenever someone wants a talking-head video, tutorial, lesson, vlog, podcast clip, Reel, Short or TikTok cut, tightened, captioned, storyboarded, animated, resized or rendered again, or mentions false starts, retakes, dead air, a hook, B-roll, captions or motion graphics for a recording. Use it too for anything in raw/, references/, B-roll/ or videos/, and for follow-ups like "I approved it", "make beat 3 punchier", "that caption is wrong" or "where are we with the video", even when nobody says videoedit.
-argument-hint: "[recording] [opening line to keep] [reference video]"
+description: Makes finished 16:9 and 9:16 videos in reviewed stages, either from a recording of someone talking (rough cut, storyboard, edit) or, with no recording at all, from photos and text, as an ad, promo, product video, sale or launch clip (storyboard, edit). Comes with a player where the person trims, leaves timestamped notes and approves. Use it whenever someone wants a talking-head video, tutorial, vlog, podcast clip, Reel, Short or TikTok cut, tightened, captioned, animated, resized or rendered again, wants pictures of a product, shop, event or place turned into an ad or video, or mentions retakes, dead air, a hook, B-roll, captions or motion graphics. Use it too for anything in raw/, references/, B-roll/ or videos/, and for follow-ups like "I approved it", "make beat 3 punchier", "change the price" or "where are we with the video", even when nobody says videoedit.
+argument-hint: "[recording, or folder of photos] [opening line to keep, or text] [reference video]"
 ---
 
 # videoedit
 
-A recording goes in; two finished videos come out, 1920×1080 and 1080×1920. In between, the person reviews three things: the rough cut, the storyboard and the edit. One command does the work, always from the project folder:
+Two finished videos come out, 1920×1080 and 1080×1920. What goes in decides the way there:
+
+| They have | Start with | They review |
+|---|---|---|
+| A recording of someone talking | `ve.py new`, then steps 1 to 7 below | The rough cut, the storyboard, the edit |
+| Photos and text, and nobody talking: an ad, a promo, a product video | `ve.py ad`, then [references/ads.md](references/ads.md), which takes the place of steps 2 and 3 | The storyboard, the edit |
+
+One command does the work, always from the project folder:
 
 ```bash
 python3 .claude/skills/videoedit/ve.py <command>
@@ -17,7 +24,7 @@ It is written `ve.py` below. `ve.py --help` lists the commands. Its output is me
 ## Three promises
 
 1. **The originals stay as they are.** `raw/`, `references/` and `B-roll/` are only ever read. Don't move, rename, trim or overwrite anything in them: it may be the only copy.
-2. **Nothing is animated before two approvals**, one of the rough cut and one of the storyboard. Only the person gives them, with the buttons in the player or in their own words in chat. An approval belongs to the version they saw. `ve.py render` refuses without both; don't work around that, and never approve for them. To try something out, copy the project folder and point `VIDEOEDIT_ROOT` at the copy.
+2. **Nothing is animated before they approved** the rough cut and the storyboard; for an ad, which has no cut, the storyboard. Only the person approves, with the buttons in the player or in their own words in chat. An approval belongs to the version they saw. `ve.py render` refuses without it; don't work around that, and never approve for them. To try something out, copy the project folder and point `VIDEOEDIT_ROOT` at the copy.
 3. **Each video keeps to itself.** Its cut list, storyboard, notes and renders live in `videos/<name>/`. Don't bring notes, footage or decisions over from another video. The only shared thing is the look they chose to keep, the `codevideostyle` skill.
 
 ## Inputs
@@ -25,18 +32,19 @@ It is written `ve.py` below. `ve.py --help` lists the commands. Its output is me
 | Input | Where | When it is missing |
 |---|---|---|
 | Recording | A video file in `raw/` | Exactly one recording there without a folder in `videos/`: take it. Several: ask which one. None: ask them to put it in `raw/`, and stop. |
+| Or photos and text | A folder of pictures in `raw/`, with a text file, a logo or music beside them; or in their message | See [references/ads.md](references/ads.md#what-they-give-you). |
 | Hook | Their words | The first complete line is protected. Tell them which line that is. |
 | Reference | A video in `references/` | Work without one, and say so. |
 | B-roll | Clips and pictures in `B-roll/` | The storyboard says what to film. |
 | Names and jargon | Their message, earlier videos | Leave it out. |
 
-Ask only for what you cannot find or decide. Everything except the recording has a default.
+Ask only for what you cannot find or decide. Everything except the recording or the pictures has a default.
 
 ## 1. See where things stand
 
-`ve.py status` lists each video and what comes next. Continue there instead of starting over.
+`ve.py status` lists each video and what comes next, and says what is new in `raw/`. Continue there instead of starting over.
 
-On a computer that has not run this before, `ve.py setup` checks for FFmpeg, HyperFrames, faster-whisper and Playwright, installs only what is missing, and makes the folders. `ve.py smoke` then proves all four on a test clip. Tell them about anything that failed.
+On a computer that has not run this before, `ve.py setup` checks for FFmpeg, HyperFrames, faster-whisper and Playwright, and for Pillow, which reads the pictures for ads. It installs only what is missing and makes the folders. `ve.py smoke` then proves the first four on a test clip. Tell them about anything that failed.
 
 ## 2. Rough cut
 
@@ -66,9 +74,9 @@ Then [show it](#showing-it) and carry on with the storyboard while they review.
 
 Beats hang on their opening words, so trims carry over. After a trim the player redraws the stills by itself, and `ve.py board short-name` does it for you and lists what changed. If a trim left a beat too short or without its point, change that beat and tell them.
 
-## 4. Wait for both approvals
+## 4. Wait for approval
 
-Run `ve.py wait short-name cut` and `ve.py wait short-name board` in the background. Each one ends when they approve that stage or send notes about it. An approval given in chat is recorded with their words:
+Run `ve.py wait short-name cut` and `ve.py wait short-name board` in the background; for an ad only the second. Each one ends when they approve that stage or send notes about it. An approval given in chat is recorded with their words:
 
 ```bash
 ve.py approve short-name cut --said "cut looks good, go ahead"
@@ -82,9 +90,9 @@ If it isn't clear whether they meant the cut, the storyboard or both, ask. If so
 ve.py render short-name
 ```
 
-Each beat becomes a HyperFrames clip of its own in both shapes. Clips are stored under the beat's ID and a fingerprint of everything in them, so a beat is only rendered again when something in it changes. FFmpeg joins them, lays the voice under the whole, and the result is compared with the recording at every cut: picture to the frame, sound to the millisecond. Run it in the background, since a render can take minutes.
+Each beat becomes a HyperFrames clip of its own in both shapes. Clips are stored under the beat's ID and a fingerprint of everything in them, so a beat is only rendered again when something in it changes. FFmpeg joins them, lays the voice (in an ad, the music) under the whole, and the result is checked at every cut: picture to the frame, sound to the millisecond. Run it in the background, since a render can take minutes.
 
-Look at a few frames of `videos/short-name/out/` yourself. Then show the Edit tab, and give them the two files and the subtitles (`.srt`). If it reports a place out of step, say so and fix it before calling the video done.
+Look at a few frames of `videos/short-name/out/` yourself. Then show the Edit tab, and give them the two files, and for a recording the subtitles (`.srt`). If it reports a place out of step, say so and fix it before calling the video done.
 
 ## 6. Revise
 
@@ -108,7 +116,7 @@ ve.py style save short-name --name "Studio" --said "yes, save it"
 
 ## Showing it
 
-**They are at this computer** (a terminal, the desktop app or an editor on the same machine). Run `ve.py open short-name` in the background and give them the address it prints. It answers only on this computer, saves as they go, and is one player for all three stages. It opens on the one that is waiting for them. Leave it running.
+**They are at this computer** (a terminal, the desktop app or an editor on the same machine). Run `ve.py open short-name` in the background and give them the address it prints. It answers only on this computer, saves as they go, and is one player for all stages. It opens on the one that is waiting for them. Leave it running.
 
 **They can't reach this computer.** That is the case in a cloud session (`CLAUDE_CODE_REMOTE` is `true`) or when they are on a phone. Give them the same player as a private page instead, as in [references/review-page.md](references/review-page.md). `ve.py wait` doesn't see that page, so end your turn with what you need from them.
 
@@ -128,8 +136,8 @@ Talk about lines, beats and times. Word IDs, commands and file formats are for y
 ```
 raw/  references/  B-roll/      theirs, never changed
 videos/<name>/
-  cuts.json        the cut list, on its own
-  transcript.json  every word with its timing
+  cuts.json        the cut list, on its own          (not in an ad)
+  transcript.json  every word with its timing        (not in an ad)
   storyboard.json  the beats and the look
   notes.json       their notes and your replies
   out/             the finished videos and subtitles
@@ -138,6 +146,7 @@ videos/<name>/
 
 ## Read when you need it
 
+- [references/ads.md](references/ads.md): everything that is different for an ad made from photos and text. Before starting one.
 - [references/visuals.md](references/visuals.md): the plan, every kind of visual, type, footage, the look, scenes of your own. Before writing or changing a storyboard.
 - [references/revisions.md](references/revisions.md): what to change for which note, and what gets rendered again. Before the first round of notes.
 - [references/review-page.md](references/review-page.md): the player as a private page. When they can't reach this computer.

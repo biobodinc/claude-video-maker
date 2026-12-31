@@ -110,7 +110,7 @@ class Stage:
     beat: Beat
     look: Look
     style: Dict[str, Any]
-    take: Footage
+    take: Optional[Footage]                                   # the speaker; an ad has none
     media: Optional[Footage]
     still: bool                                               # board stills show pictures where the render plays footage
     instant: bool = False                                     # everything is in place from the first frame
@@ -121,6 +121,7 @@ class Stage:
     takes: List[Dict[str, Any]] = field(default_factory=list)
     settled: float = 0.0
     captions_from: Tuple[float, float] = (float("inf"), 0)    # from this moment, captions sit on this line instead
+    also: str = ""                                            # a second pair of files in scenes/ this page needs, like "ads"
 
     # ------------------------------------------------------------ timing
 
@@ -281,14 +282,15 @@ class Stage:
         fonts = [f'{font["weight"]} 100px "{font["family"]}"' for font in self.style["fonts"].values()]
         letters = "Ag" + "".join(sorted({letter for letter in body if ord(letter) > 126}))
         motion = {"enter": self.enter, "leave": self.leave, "ease": self.style["motion"]["ease"]}
+        rules, moves = ("".join((PAGE / f"{name}{kind}").read_text("utf-8") for name in names if name) for kind, names in ((".css", ("base", self.also)), (".js", ("moves", self.also))))
         return "\n".join([
             f'<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><title>{name}</title>',
             '<script src="assets/gsap.min.js"></script>',
-            f"<style>{colours}\n{(PAGE / 'base.css').read_text('utf-8')}</style></head><body>",
+            f"<style>{colours}\n{rules}</style></head><body>",
             f'<div id="root" data-composition-id="{name}" data-start="0" data-duration="{seconds(self.beat)}" data-width="{self.look.width}" data-height="{self.look.height}" '
             f'data-fps="{rate(self.beat.fps)}" style="width:{self.look.width}px;height:{self.look.height}px">',
             *self.body, "</div>",
-            f"<script>const MOTION = {json.dumps(motion)};\n{(PAGE / 'moves.js').read_text('utf-8')}",
+            f"<script>const MOTION = {json.dumps(motion)};\n{moves}",
             f"const FONTS = {json.dumps(fonts, ensure_ascii=False)}, LETTERS = {json.dumps(letters, ensure_ascii=False)};",
             # Type is measured, so it waits for its fonts. Without the two signals HyperFrames 0.10 gives up on such a page only after 45 seconds.
             "window.__hfTimelinesBuilding = true;",

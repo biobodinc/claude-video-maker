@@ -1,6 +1,6 @@
 # Claude video maker
 
-Record yourself talking, mistakes and all. Claude cuts the recording, plans the pictures and builds two finished videos: 1920×1080 for YouTube and 1080×1920 for Shorts, Reels and TikTok. You look at it three times on the way, and nothing is animated until you have said yes.
+Record yourself talking, mistakes and all. Claude cuts the recording, plans the pictures and builds two finished videos: 1920×1080 for YouTube and 1080×1920 for Shorts, Reels and TikTok. Or give it a few photos and some text, and it makes an ad from them, with nobody talking. You look at every stage on the way, and nothing is animated until you have said yes.
 
 ## Put it on your desktop
 
@@ -36,6 +36,21 @@ To see that everything works, run `python3 .claude/skills/videoedit/ve.py smoke`
 
 The finished videos and their subtitles are in `videos/<name>/out/`.
 
+## Make an ad from photos and text
+
+1. Make a folder in `raw/`, such as `raw/spring-sale/`, and put in your photos, your logo and a text file with what the ad should say. Music is optional.
+2. In Claude Code, type:
+
+   ```
+   /video-edit an ad from spring-sale, 15 seconds
+   ```
+
+   You can also drop the photos into the chat and write the text there.
+
+3. There is no recording, so there is no rough cut. You get the **storyboard**, with a still of every scene in both shapes, and when you approve it the finished **ad** in 16:9 and 9:16. Notes and changes work as above.
+
+It only says what you wrote: anything on screen that is not from your text is pointed out to you. Your photos are shown as they are, without filters or made-up pictures. It has no voice, only your music or silence, and it doesn't make square videos.
+
 ## Keys in the player
 
 | Key | Does |
@@ -55,7 +70,7 @@ Drag the edge of a clip on the waveform to move a cut. Everything saves as you g
 
 ```
 raw/  references/  B-roll/     your footage, only ever read
-videos/<name>/                 one folder per video: cut list, storyboard, notes, finished files
+videos/<name>/                 one folder per video or ad: cut list, storyboard, notes, finished files
 .claude/skills/videoedit/      the workflow Claude follows, with the player and the renderer
 .claude/skills/codevideostyle/ the look new videos start from
 .claude/commands/              the /video-edit command
@@ -65,9 +80,9 @@ videos/<name>/                 one folder per video: cut list, storyboard, notes
 
 ## Your files stay yours
 
-- Your originals are never changed. Every trim is a list of cut points in a separate file.
+- Your originals are never changed. Every trim is a list of cut points in a separate file, and photos are cropped in a copy.
 - Transcribing, cutting and rendering happen on your computer.
-- Recordings, references and B-roll are kept out of git. **The text about each video is not**: `videos/<name>/` holds the full transcript, including what was cut. If this repository is public, make it private before you push your own videos (on GitHub: Settings → General → Change visibility), or don't push them.
+- Recordings, photos, references and B-roll are kept out of git. **The text about each video is not**: `videos/<name>/` holds the full transcript, including what was cut, or the text of an ad. If this repository is public, make it private before you push your own videos (on GitHub: Settings → General → Change visibility), or don't push them.
 
 ## Keep your look
 
@@ -75,4 +90,4 @@ When you like how a video turned out, Claude offers to save its fonts, colours, 
 
 ## Made with
 
-[HyperFrames](https://github.com/heygen-com/hyperframes), [faster-whisper](https://github.com/SYSTRAN/faster-whisper), [FFmpeg](https://ffmpeg.org), [Playwright](https://playwright.dev) and [GSAP](https://gsap.com). The typefaces Big Shoulders, Schibsted Grotesk and Barlow are under the SIL Open Font License. `raw/test-clip.mp4` is the public-domain sample from [auto-editor](https://github.com/WyattBlue/auto-editor).
+[HyperFrames](https://github.com/heygen-com/hyperframes), [faster-whisper](https://github.com/SYSTRAN/faster-whisper), [FFmpeg](https://ffmpeg.org), [Playwright](https://playwright.dev), [Pillow](https://python-pillow.github.io) and [GSAP](https://gsap.com). The typefaces Big Shoulders, Schibsted Grotesk and Barlow are under the SIL Open Font License. `raw/test-clip.mp4` is the public-domain sample from [auto-editor](https://github.com/WyattBlue/auto-editor).

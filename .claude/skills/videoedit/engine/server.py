@@ -73,7 +73,8 @@ class Desk:
         for path in sorted(self.project.videos.glob("*/video.json"), key=lambda p: -p.stat().st_mtime):
             video = Video(self.project, path.parent.name)
             meta = video.meta
-            found.append({"slug": video.slug, "title": meta["title"], "duration": meta["source"]["duration"],
+            length = (video.read("storyboard") or {}).get("frames", 0) / float(video.fps) if video.ad else meta["source"]["duration"]
+            found.append({"slug": video.slug, "title": meta["title"], "duration": length, **({"kind": "ad"} if video.ad else {}),
                           "approved": {stage: review.approved(video, stage) for stage in review.DOC_OF}})
         return found
 
@@ -115,7 +116,7 @@ class Desk:
             self.listen(video)
             return self.stamp(video)
         if action == ("POST", "render"):
-            review.must_be_approved(video, "cut", "board")
+            review.must_be_approved(video, *review.gates(video))
             self.jobs.start(video.slug, "render", lambda: render.render(video))
             return self.stamp(video)
         if action == ("POST", "approve"):

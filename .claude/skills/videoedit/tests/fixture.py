@@ -1,10 +1,11 @@
-"""A small recording in which every frame and every moment of sound can be recognised, and a project around it.
+"""A small recording in which every frame and every moment of sound can be recognised, and a project around it. And a small shop, to make ads for.
 
 Each frame carries its own number as a pattern of blocks, so a finished video can be read back frame by frame
 and compared with what the cut asked for, without trusting any of the code under test.
 """
 import subprocess
 import sys
+import wave
 from fractions import Fraction
 from pathlib import Path
 
@@ -39,14 +40,18 @@ def number(blocks):
     return value
 
 
-def make_recording(path, fps=Fraction(30), seconds=12.0, late=0.0, seed=3):
-    """Numbered frames with a rustling sound. `late` starts the sound that many seconds after the picture."""
-    frames, rng = round(seconds * fps), np.random.default_rng(seed)
-    count = round(seconds * RATE)
+def rustle(seconds, seed):
+    """A sound that never repeats, so any moment of it can be found again."""
+    count, rng = round(seconds * RATE), np.random.default_rng(seed)
     noise = rng.normal(0, 1, count + 64).astype(np.float32)
     soft = np.convolve(noise, np.ones(12) / 12, "valid")[:count]
     swell = np.interp(np.arange(count) / RATE, np.arange(0, seconds + 1, 0.11), rng.uniform(0.02, 0.5, int(seconds / 0.11) + 12)[: len(np.arange(0, seconds + 1, 0.11))])
-    sound = (np.clip(soft * swell, -0.95, 0.95) * 32767).astype("<i2")
+    return (np.clip(soft * swell, -0.95, 0.95) * 32767).astype("<i2")
+
+
+def make_recording(path, fps=Fraction(30), seconds=12.0, late=0.0, seed=3):
+    """Numbered frames with a rustling sound. `late` starts the sound that many seconds after the picture."""
+    frames, sound = round(seconds * fps), rustle(seconds, seed)
     wav = Path(path).with_suffix(".sound.raw")
     wav.write_bytes(sound[round(late * RATE):].tobytes())
     command = ["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "gray", "-s", f"{WIDTH}x{HEIGHT}", "-r", str(fps), "-i", "-",
@@ -98,3 +103,35 @@ def make_project(root, clips, fps=Fraction(30), seconds=12.0, late=0.0, say=None
     cutlist.check(cuts["clips"], cuts["frames"])
     rough.save_cuts(video, cuts)
     return video
+
+
+WORDS = "Made to last.\nHeavy cotton, 240 g.\nPrinted in small runs.\nWas 39 €, now 29 € until Sunday.\nOrder at northfold.example"
+
+
+def make_shop(folder, seconds=6.0, music=True):
+    """What someone with a shop might put in raw/: a photo, two products (one on white, one cut out), a logo, their words and some music. All of it made up."""
+    from PIL import Image, ImageDraw
+    folder = Path(folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    across, down = np.meshgrid(np.linspace(0, 1, 1600), np.linspace(0, 1, 1067))
+    grain = np.random.default_rng(7).integers(0, 40, (1067, 1600))
+    Image.fromarray(np.stack([across * 160 + grain, down * 120 + 40 + grain, (1 - across) * 150 + grain], axis=2).astype(np.uint8)).save(folder / "street.jpg", quality=92)
+
+    def tee(colour, ground, name):
+        picture = Image.new("RGBA", (1100, 1100), ground)
+        ImageDraw.Draw(picture).polygon([(330, 150), (770, 150), (1010, 330), (900, 480), (800, 420), (800, 960), (300, 960), (300, 420), (200, 480), (90, 330)], fill=colour)
+        (picture if not ground[3] else picture.convert("RGB")).save(folder / name)
+    tee("#23304e", (255, 255, 255, 255), "tee-navy.png")
+    tee("#c8502f", (0, 0, 0, 0), "tee-rust.png")
+    logo = Image.new("RGBA", (900, 300), (0, 0, 0, 0))
+    ImageDraw.Draw(logo).rectangle((40, 60, 860, 240), fill="#f4f2ea")
+    logo.save(folder / "Logo light.png")
+    (folder / "words.txt").write_text(WORDS, "utf-8")
+    if music:
+        make_music(folder / "tune.wav", seconds)
+
+
+def make_music(path, seconds=6.0, seed=11):
+    with wave.open(str(path), "wb") as file:
+        file.setparams((1, 2, RATE, 0, "NONE", ""))
+        file.writeframes(rustle(seconds, seed).tobytes())

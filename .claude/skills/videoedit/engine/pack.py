@@ -27,7 +27,10 @@ CAPABILITIES = {"db": {}, "ui": {"claims": "all"}}
 
 def build(video: Video) -> Path:
     """Write the page's folder. Returns it."""
-    video.need("cuts", f"Make the rough cut first: ve.py rough {video.slug}")
+    if video.ad:
+        video.need("storyboard", f"Make the storyboard first: ve.py beats {video.slug}")
+    else:
+        video.need("cuts", f"Make the rough cut first: ve.py rough {video.slug}")
     rough.make_ready(video)
     if video.read("storyboard") and board.drawn(video).get("from") != board.wanted(video):
         board.draw(video)
@@ -40,7 +43,8 @@ def build(video: Video) -> Path:
     (folder / "index.html").write_text((PLAYER / "index.html").read_text("utf-8").replace("<title>Video desk</title>", f"<title>{title}</title>"), "utf-8")
 
     media = folder / "media"
-    _light(video.work / "preview.mp4", media / "work/preview.mp4", state["video"]["frames"] / state["video"]["rate"])
+    if not video.ad:
+        _light(video.work / "preview.mp4", media / "work/preview.mp4", state["video"]["frames"] / state["video"]["rate"])
     for made in ((state["render"] or {}).get("files") or {}).values():
         _light(video.out / made["file"], media / "out" / made["file"], state["render"]["frames"] / state["video"]["rate"])
     page = video.read("page", {})

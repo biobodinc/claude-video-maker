@@ -35,6 +35,15 @@ def cmd_new(project: Project, args: argparse.Namespace) -> None:
     say(f"Next: ve.py rough {video.slug}")
 
 
+def cmd_ad(project: Project, args: argparse.Namespace) -> None:
+    """Start an ad from pictures and words, or add to one, and show what there is to plan with."""
+    from . import ads
+    video = ads.start(project, args.material, args.name, args.title, args.text, args.length, args.logo, args.music, args.reference)
+    say(f"✓ videos/{video.slug}/")
+    say(ads.describe(video))
+    say(f"Next: plan the storyboard and draw it with ve.py board {video.slug} --plan plan.json")
+
+
 def cmd_transcribe(project: Project, args: argparse.Namespace) -> None:
     from . import rough
     rough.hear(Video.open(project, args.video))
@@ -105,7 +114,7 @@ def cmd_reference(project: Project, args: argparse.Namespace) -> None:
     from . import reference, rough
     video = Video.open(project, args.video)
     path = reference.find(video, args.file)
-    result = reference.study(video, path, None if args.no_speech else rough.listener_for(video))
+    result = reference.study(video, path, None if args.no_speech or video.ad else rough.listener_for(video))
     meta = video.meta
     if meta.get("reference") != project.relative(path):
         meta["reference"] = project.relative(path)
@@ -202,11 +211,14 @@ def cmd_status(project: Project, args: argparse.Namespace) -> None:
     slugs = [Video.open(project, args.video).slug] if args.video else sorted(path.parent.name for path in project.videos.glob("*/video.json"))
     for slug in slugs:
         say(review.describe_progress(Video(project, slug)))
-    waiting = [] if args.video else project.new_recordings()
+    waiting, albums = ([], []) if args.video else (project.new_recordings(), project.new_albums())
     if waiting:
         say(f"New in raw/: {', '.join(path.relative_to(project.raw).as_posix() for path in waiting)}. Start with: ve.py new <recording>")
-    elif not slugs:
-        say("No videos yet. Put a recording in raw/, then: ve.py new <recording>")
+    for folder, count in albums:
+        inside = "" if folder == project.raw else folder.relative_to(project.raw).as_posix()
+        say(f"New in raw/: {count} picture{'s' if count != 1 else ''}{f' in {inside}/' if inside else ''}. Make an ad from them with: ve.py ad{f' {inside}' if inside else ''}")
+    if not (slugs or waiting or albums):
+        say("No videos yet. Put a recording in raw/, then: ve.py new <recording>. For an ad without one, put its pictures there, then: ve.py ad <folder>")
 
 
 def cmd_smoke(project: Project, args: argparse.Namespace) -> int:
@@ -320,7 +332,7 @@ def cmd_notes(project: Project, args: argparse.Namespace) -> None:
 
 def build_parser() -> argparse.ArgumentParser:
     from .doctor import DEFAULT_MODEL
-    parser = argparse.ArgumentParser(prog="ve.py", description="Rough cut, storyboard and editor for talking videos.")
+    parser = argparse.ArgumentParser(prog="ve.py", description="Rough cut, storyboard and editor for talking videos, and ads from pictures and text.")
     commands = parser.add_subparsers(dest="command", metavar="command", required=True)
 
     def add(name: str, run, help: str, video: bool = True) -> argparse.ArgumentParser:
@@ -344,6 +356,16 @@ def build_parser() -> argparse.ArgumentParser:
     new.add_argument("--language", default="en", help="language code, or auto (default: %(default)s)")
     new.add_argument("--model", default=DEFAULT_MODEL, help="speech model (default: %(default)s)")
     new.add_argument("--names", default="", help="names and jargon to spell right, separated by commas")
+
+    ad = add("ad", cmd_ad, "start an ad from pictures and text, or add to one", video=False)
+    ad.add_argument("material", nargs="*", help="folders or files in raw/ or B-roll/: pictures, a logo, music, a text file (not needed when there is one new set of pictures)")
+    ad.add_argument("--name", default="", help="folder name for this ad")
+    ad.add_argument("--title", default="", help="its title, and the name on the closing card when there is no logo")
+    ad.add_argument("--text", default="", help="their words, or a text file that holds them (default: the text files beside the pictures)")
+    ad.add_argument("--length", type=float, default=None, metavar="SECONDS", help="how long it should be, or 0 to let the words decide")
+    ad.add_argument("--logo", default="", help="which picture is the logo (default: the one with logo in its name)")
+    ad.add_argument("--music", default="", help="which sound file to use, or none (default: the only one there)")
+    ad.add_argument("--reference", default="", help="a video in references/ whose pacing and look to follow")
 
     add("transcribe", cmd_transcribe, "write down every word with its timing")
     rough = add("rough", cmd_rough, "make the rough cut and check every join")

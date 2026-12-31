@@ -8,14 +8,19 @@ from __future__ import annotations
 import threading
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 from . import cutlist, rough
-from .core import Problem, Video, clock, load_json, now
+from .core import FORMATS, Problem, Video, clock, load_json, now
 
 STAGES = {"cut": "rough cut", "board": "storyboard", "edit": "finished video"}
 DOC_OF = {"cut": "cuts", "board": "storyboard", "edit": "render"}
 LOCK = threading.RLock()                    # one writer at a time inside the player's server
+
+
+def gates(video: Video) -> Tuple[str, ...]:
+    """What has to be approved before anything is animated. An ad has no rough cut."""
+    return ("board",) if video.ad else ("cut", "board")
 
 
 class Conflict(Exception):
@@ -25,10 +30,13 @@ class Conflict(Exception):
 def overview(video: Video) -> Dict[str, Any]:
     """Everything the player shows about a video."""
     from . import board, render
-    meta, source, made = video.meta, video.meta["source"], video.read("render")
+    meta, made = video.meta, video.read("render")
+    if video.ad:
+        shape = {"kind": "ad", "frames": (video.read("storyboard") or {}).get("frames", 0), "source": "", "sound": (load_json(video.work / "sound.json") or {}).get("key", ""), **{side: FORMATS["long"][side] for side in ("width", "height")}}
+    else:
+        shape = {"frames": meta["frames"], "source": Path(meta["source"]["path"]).name, "width": meta["source"]["width"], "height": meta["source"]["height"]}
     return {
-        "video": {"slug": video.slug, "title": meta["title"], "rate": float(video.fps), "frames": meta["frames"], "source": Path(source["path"]).name,
-                  "width": source["width"], "height": source["height"], "reference": Path(meta["reference"]).name},
+        "video": {"slug": video.slug, "title": meta["title"], "rate": float(video.fps), **shape, "reference": Path(meta["reference"]).name},
         "transcript": video.read("transcript"), "cuts": video.read("cuts"), "joins": video.read("joins"), "board": video.read("storyboard"), "drawn": board.drawn(video),
         "notes": read_notes(video), "render": made, "changes": render.changes(video) if made else None, "reference_pace": (load_json(video.work / "reference.json") or {}).get("pace"),
     }
@@ -272,6 +280,8 @@ def wait(video: Video, stage: str, every: float = 1.0, limit: Optional[float] = 
 
     Notes come first: someone who approves and sends a note in the same breath wants both read.
     """
+    if stage == "cut" and video.ad:
+        raise video.unspoken()
     started = time.monotonic()
     while True:
         notes = handed_over(video, stage)
@@ -292,7 +302,7 @@ def describe_progress(video: Video) -> str:
     slug, cuts, plan, made = video.slug, video.read("cuts"), video.read("storyboard"), video.read("render")
     page = video.read("page", {}).get("url")
     there = "on their page" if page else f"in the player: ve.py open {slug}"
-    lines, following = [f"{slug}: {video.meta['title']} ({clock(video.meta['source']['duration'])} recorded)"], ""
+    lines, following = [f"{slug}: {video.meta['title']} ({'an ad from pictures and text' if video.ad else clock(video.meta['source']['duration']) + ' recorded'})"], ""
     notes = {stage: len(open_notes(video, stage)) for stage in STAGES}
 
     def stage(name: str, text: str, step: str) -> None:
@@ -303,7 +313,9 @@ def describe_progress(video: Video) -> str:
         lines.append(f"  {STAGES[name].capitalize():<16}{text}")
         following = following or step
 
-    if not cuts:
+    if video.ad:
+        pass
+    elif not cuts:
         stage("cut", "not made yet", f"ve.py rough {slug}")
     else:
         length = rough.timeline_of(video, cuts).seconds
@@ -311,10 +323,10 @@ def describe_progress(video: Video) -> str:
         stage("cut", f"version {cuts['version']}, {clock(length)}, " + ("approved" if approved(video, "cut") else "waiting for their approval") + (f", {joins['to_check']} joins to check" if joins.get("to_check") else ""),
               "" if approved(video, "cut") else f"they approve the rough cut {there}")
     if not plan:
-        stage("board", "not made yet", f"plan the storyboard: ve.py beats {slug}" if cuts else "")
+        stage("board", "not made yet", f"plan the storyboard: ve.py beats {slug}" if cuts or video.ad else "")
     else:
-        gone = sum(bool(board.missing(video, beat["visual"])) for beat in plan["beats"])
-        stage("board", f"version {plan['version']}, {len(plan['beats'])} beats, " + ("approved" if approved(video, "board") else "waiting for their approval") + (f", {gone} with missing footage" if gone else ""),
+        gone = sum(bool(entry["missing"]) for entry in (board.drawn(video).get("beats") or {}).values()) if video.ad else sum(bool(board.missing(video, beat["visual"])) for beat in plan["beats"])
+        stage("board", f"version {plan['version']}, {len(plan['beats'])} beats, " + ("approved" if approved(video, "board") else "waiting for their approval") + (f", {gone} still without a picture" if gone and video.ad else f", {gone} with missing footage" if gone else ""),
               "" if approved(video, "board") else f"they approve the storyboard {there}")
     if not made:
         stage("edit", "not made yet", f"ve.py render {slug}")
@@ -322,7 +334,7 @@ def describe_progress(video: Video) -> str:
         waiting = render.changes(video)
         old, beats = waiting["differs"], ", ".join(waiting["beats"])
         wrong = sum(report["wrong"] for report in made["sync"].values())
-        stage("edit", f"version {made['version']}, " + (f"older than the cut or storyboard ({beats + ' to render again' if beats else 'only joining again'})" if old else "up to date") + (f", {wrong} places out of step" if wrong else ", in step at every cut") + (", approved" if approved(video, "edit") else ""),
+        stage("edit", f"version {made['version']}, " + (f"older than the {'' if video.ad else 'cut or '}storyboard ({beats + ' to render again' if beats else 'only joining again'})" if old else "up to date") + (f", {wrong} places out of step" if wrong else ", in step at every beat" if video.ad else ", in step at every cut") + (", approved" if approved(video, "edit") else ""),
               f"ve.py render {slug}" if old else "" if approved(video, "edit") else f"they watch it {there}")
     if page:
         lines.append(f"  Their page: {page}")

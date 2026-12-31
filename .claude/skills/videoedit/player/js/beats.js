@@ -1,4 +1,4 @@
-/** Where each beat plays in the current cut. engine/board.py does the same sums; tests/test_parity.py keeps the two in step. */
+/** Where each beat plays, in the current cut or in an ad. engine/board.py and engine/ads.py do the same sums; tests/test_parity.py keeps them in step. */
 
 const LEAD = 0.12;                              // seconds a beat starts before its opening word
 
@@ -6,7 +6,14 @@ const LEAD = 0.12;                              // seconds a beat starts before 
 export const KINDS = {
   talk: "You, talking", title: "Title", words: "Words on screen", list: "List", stat: "Number", compare: "Comparison",
   lower: "Name tag", broll: "B-roll", split: "Split screen", custom: "Custom graphic",
+  photo: "Photo", product: "Product", photos: "Several photos", price: "Price", end: "Closing card",
 };
+
+/** An ad's beats play in their own order, each for its own number of frames. */
+export function laidOut(beats) {
+  let at = 0;
+  return beats.map(({ id, frames, line }) => ({ id, from: at, to: (at += frames), words: [], line }));
+}
 
 /** Beats that play, in order, as whole edit frames [from, to). A beat whose words are all trimmed is left out. */
 export function resolve(beats, words, timeline, spelling) {

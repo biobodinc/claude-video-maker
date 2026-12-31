@@ -9,7 +9,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
-from . import cutlist, joins
+from . import ads, cutlist, joins
 from .core import VIDEO_TYPES, Problem, Project, Video, alone, clock, fingerprint, frame_time, now, say, slugify, write_atomic
 from .doctor import DEFAULT_MODEL, model_folder
 from .listen import Listener, Room, loudness, transcribe
@@ -72,6 +72,8 @@ def light_sound(video: Video) -> None:
 
 def make_ready(video: Video) -> None:
     """Everything the player needs besides the documents."""
+    if video.ad:
+        return ads.make_ready(video)
     light_copy(video)
     light_sound(video)
 

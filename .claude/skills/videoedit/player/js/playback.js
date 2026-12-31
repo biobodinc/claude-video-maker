@@ -88,6 +88,12 @@ export class Playback extends EventTarget {
     videos[0]?.classList.add("on");
   }
 
+  /** Another sound from here on, as when an ad gets other music. */
+  replace(sound) {
+    this.pause();
+    this.sound = new SoundFile(sound);
+  }
+
   /** Show the frame at a moment of the recording. Fast scrubbing skips to the newest request. */
   seek(time) {
     if (this.playing) this.pause();

@@ -1,7 +1,7 @@
 /**
  * Playwright helper: one JSON request on stdin, one JSON reply on stdout.
  *   {"task":"check"}
- *   {"task":"shot","url":"…","out":"frame.png","width":1280,"height":720,"steps":[…]}
+ *   {"task":"shot","url":"…","out":"frame.png","width":1280,"height":720,"steps":[…]}   and "clear":true to leave out the page's own white
  *   {"task":"stills","scale":0.5,"pages":[{"url":"file:///…","timeline":"b1-long","at":1.2,"width":1920,"height":1080,"out":"b1.jpg"}]}
  * Steps run in order: {"click":"#id"} {"press":"Space"} {"wait":"css"} {"until":"js"} {"run":"js"} {"pause":300}
  */
@@ -95,7 +95,7 @@ async function main(request) {
     page.on("console", (message) => message.type() === "error" && errors.push(message.text()));
     await page.goto(request.url, { waitUntil: "load" });
     await walk(page, request.steps);
-    await page.screenshot({ path: request.out, fullPage: Boolean(request.fullPage), ...(/\.jpe?g$/.test(request.out) ? { type: "jpeg", quality: 88 } : {}) });
+    await page.screenshot({ path: request.out, fullPage: Boolean(request.fullPage), omitBackground: Boolean(request.clear), ...(/\.jpe?g$/.test(request.out) ? { type: "jpeg", quality: 88 } : {}) });
     return { out: request.out, errors, value: request.read ? await page.evaluate(request.read) : null };
   } finally {
     await browser.close();

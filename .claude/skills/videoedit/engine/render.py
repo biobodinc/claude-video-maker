@@ -22,11 +22,11 @@ from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence, Tupl
 
 import numpy as np
 
-from . import board, cutlist, review, scenes, style, subtitles, sync
-from .core import AUDIO_RATE, FORMATS, Problem, Video, alone, clock, digest, ffmpeg, fingerprint, memory_size, now, run, save_json, say, write_atomic
+from . import ads, board, review, scenes, style, subtitles, sync
+from .core import FORMATS, Problem, Video, alone, clock, digest, ffmpeg, fingerprint, memory_size, now, run, save_json, say, write_atomic
 from .doctor import HYPERFRAMES, hyperframes_command
-from .joins import FADE
-from .media import Media, count_frames, from_saved, loudness_level, moving, normal_range, resized, steady, stream_sound, surroundings, wav_header
+from .media import Media, count_frames, from_saved, moving, normal_range, resized, steady, surroundings
+from .sound import programme
 
 RECIPE = 2                                 # raise when conforming or rendering changes in a way the keys cannot see
 VOICE = 2                                  # the same for the sound that goes under the clips
@@ -34,10 +34,6 @@ QUALITY = "looks"                          # HyperFrames' own name for a visuall
 MOST_AT_ONCE = 6                           # clips rendered side by side, however large the machine
 PREROLL = 0.5                              # seconds decoded before the first wanted frame
 SPARE = 3                                  # older versions of a clip kept per beat, so taking a change back costs nothing
-PEAK = 0.84                                # -1.5 dBFS
-MOST_GAIN = 20.0                           # dB
-MOST_PUSH = 2.0                            # dB more, to make up for what easing off at the peaks takes back
-BLOCK = 20 * AUDIO_RATE                    # samples of sound worked on at a time
 
 
 @dataclass(frozen=True)
@@ -67,31 +63,39 @@ class Clip:
 
 def plan(video: Video, easel: Optional[board.Easel] = None) -> Tuple[board.Easel, List[Clip]]:
     """Every clip the current cut and storyboard need, whether or not it is in the cache."""
-    easel, clips = easel or board.Easel(video), []
-    source, media, look = video.source, from_saved(video.meta["source"]), easel.board["style"]
-    shared = {name: _known(path) for name, path in style.css(look)[1].items()}
+    easel, clips = easel or board.easel_of(video), []
+    shared = {name: _known(path) for name, path in style.css(easel.board["style"])[1].items()}
     for place in easel.placed:
-        beat, visual = easel.beat(place), easel.visual(place["id"])
-        roll, pieces = board.footage_file(video, visual), easel.timeline.pieces(place["from"], place["to"])
         for name in easel.board["formats"]:
-            assets, page = {}, scenes.LOOKS[name]
-            take, first = easel.take("take.mp4", visual), pieces[0][0]
-            size = _shown_size(take, page, scenes.home(take, page))
-            assets["take.mp4"] = Asset("take.mp4", digest(RECIPE, _known(source), pieces, size, str(video.fps)),
-                                       lambda out, pieces=pieces, size=size: conform_take(video, media, pieces, size, out))
-            assets["around.png"] = Asset("around.png", digest(RECIPE, _known(source), first, str(video.fps)),
-                                         lambda out, first=first: surroundings(source, (first - 0.5) / float(video.fps), out, media))
-            picture = None
-            if roll:
-                shot = easel.media(roll)
-                file = "media.mp4" if moving(roll, shot) else "media.png"
-                picture = easel.roll(file, roll, visual)
-                assets[file] = _roll_asset(file, roll, shot, _shown_size(picture, page, page.full, 1.08), float(visual.get("start", 0)), beat.frames, video.fps)
-            scene = scenes.build(beat, visual, look, name, take, picture)
+            scene, assets = _of_pictures(easel, place, name) if video.ad else _of_footage(video, easel, place, name)
             used = tuple(asset for file, asset in assets.items() if f"assets/{file}" in scene.html)
             key = digest(RECIPE, HYPERFRAMES, QUALITY, scene.html, [asset.key for asset in used], shared)
-            clips.append(Clip(beat.id, name, beat.frames, scene.html, used, key, tuple(scene.takes)))
+            clips.append(Clip(place["id"], name, place["to"] - place["from"], scene.html, used, key, tuple(scene.takes)))
     return easel, clips
+
+
+def _of_pictures(easel: ads.Easel, place: Dict[str, Any], name: str) -> Tuple[scenes.Scene, Dict[str, Asset]]:
+    """One beat of an ad, and the copies of pictures it is made from."""
+    scene, files = easel.clip(place, name)
+    return scene, {file: Asset(file, key, make) for file, (key, make) in files.items()}
+
+
+def _of_footage(video: Video, easel: board.Easel, place: Dict[str, Any], name: str) -> Tuple[scenes.Scene, Dict[str, Asset]]:
+    """One beat of a recording, and the footage it is made from."""
+    source, media, page = video.source, from_saved(video.meta["source"]), scenes.LOOKS[name]
+    beat, visual = easel.beat(place), easel.visual(place["id"])
+    roll, pieces = board.footage_file(video, visual), easel.timeline.pieces(place["from"], place["to"])
+    take, first = easel.take("take.mp4", visual), pieces[0][0]
+    size = _shown_size(take, page, scenes.home(take, page))
+    assets = {"take.mp4": Asset("take.mp4", digest(RECIPE, _known(source), pieces, size, str(video.fps)), lambda out: conform_take(video, media, pieces, size, out)),
+              "around.png": Asset("around.png", digest(RECIPE, _known(source), first, str(video.fps)), lambda out: surroundings(source, (first - 0.5) / float(video.fps), out, media))}
+    picture = None
+    if roll:
+        shot = easel.media(roll)
+        file = "media.mp4" if moving(roll, shot) else "media.png"
+        picture = easel.roll(file, roll, visual)
+        assets[file] = _roll_asset(file, roll, shot, _shown_size(picture, page, page.full, 1.08), float(visual.get("start", 0)), beat.frames, video.fps)
+    return scenes.build(beat, visual, easel.board["style"], name, take, picture), assets
 
 
 def _roll_asset(name: str, path: Path, shot: Media, size: Tuple[int, int], start: float, frames: int, fps: Fraction) -> Asset:
@@ -112,8 +116,8 @@ def changes(video: Video) -> Dict[str, Any]:
 
 
 def _recipe(easel: board.Easel, clips: Sequence[Clip]) -> str:
-    """The same recipe gives the same videos: these clips in this order, this loudness, these subtitles."""
-    return digest(VOICE, [clip.file for clip in clips], easel.board["style"].get("sound"), _srt(easel))
+    """The same recipe gives the same videos: these clips in this order, this loudness, these subtitles or this music."""
+    return digest(VOICE, [clip.file for clip in clips], easel.board["style"].get("sound"), easel.music_print() if easel.video.ad else _srt(easel))
 
 
 _seen: Dict[Tuple[str, int, int], str] = {}
@@ -258,92 +262,6 @@ def _tidy(video: Video, clips: Sequence[Clip]) -> None:
             path.unlink()
 
 
-# ---------------------------------------------------------------- the voice
-
-def programme(video: Video, timeline: cutlist.Timeline, out: Path, level: Optional[float]) -> Dict[str, Any]:
-    """The whole edit's sound, cut from the original in one pass and brought to an even level."""
-    plain = out.with_suffix(".plain.wav")
-    total = _write_wav(plain, _cut_sound(video, timeline))
-    was = loudness_level(plain) if level is not None else None
-    if total != round(timeline.frames * AUDIO_RATE / timeline.fps):
-        raise Problem("The cut sound is not as long as the cut picture.", "The recording's sound may be damaged. Try: ve.py doctor")
-    if was is None or was == level:
-        os.replace(plain, out)
-        return {"file": out.name, "was": was, "now": was, "gain": 0.0, "level": level}
-    gain, now = _to_level(plain, out, was, min(level, was + MOST_GAIN))
-    plain.unlink()
-    return {"file": out.name, "was": was, "now": now, "gain": round(gain, 1), "level": level}
-
-
-def _to_level(plain: Path, out: Path, was: float, level: float) -> Tuple[float, float]:
-    """Bring the sound to this level, measured on the result. Returns the gain it took and the level it reached."""
-    gain, most = level - was, level - was + MOST_PUSH
-    while True:
-        _write_wav(out, _levelled(plain, 10 ** (gain / 20)))
-        now = loudness_level(out) or level
-        more = min(level - now, most - gain)
-        if more < 0.25:
-            return gain, now
-        gain += more
-
-
-def _cut_sound(video: Video, timeline: cutlist.Timeline) -> Iterator[np.ndarray]:
-    """The sound of each stretch that plays, in order, faded for a few milliseconds at both ends. Never more than a block or two in memory."""
-    sample = lambda frame: round(frame * AUDIO_RATE / timeline.fps)
-    recording = _Reader(stream_sound(video.source))
-    for first, last, start in timeline.runs():
-        source, length = sample(first), sample(start + last - first) - sample(start)
-        ramp = max(1, min(int(FADE * AUDIO_RATE), length // 2) - 1)
-        for done in range(0, length, BLOCK):
-            place = np.arange(done, min(length, done + BLOCK))
-            edge = np.minimum(1.0, np.minimum(place, length - 1 - place) / ramp).astype(np.float32)
-            yield recording.read(source + done, len(place)) * edge[:, None]
-
-
-class _Reader:
-    """Reads forward through decoded sound, as if past its end there were silence."""
-
-    def __init__(self, blocks: Iterator[np.ndarray]) -> None:
-        self.blocks, self.held, self.base = blocks, np.zeros((0, 2), np.float32), 0
-
-    def read(self, at: int, count: int) -> np.ndarray:
-        while self.base + len(self.held) < at + count:
-            block = next(self.blocks, None)
-            if block is None:
-                block = np.zeros((at + count - self.base - len(self.held), 2), np.float32)
-            keep = min(max(0, at - self.base), len(self.held))
-            self.held, self.base = np.concatenate([self.held[keep:], block]), self.base + keep
-        return self.held[at - self.base: at - self.base + count]
-
-
-def _write_wav(path: Path, blocks: Iterator[np.ndarray]) -> int:
-    total = 0
-    with path.open("wb") as out:
-        out.write(wav_header(0, AUDIO_RATE, 2))
-        for block in blocks:
-            out.write((np.clip(block, -1.0, 1.0) * 32767).astype("<i2").tobytes())
-            total += len(block)
-        out.seek(0)
-        out.write(wav_header(total, AUDIO_RATE, 2))
-    return total
-
-
-def _levelled(path: Path, gain: float) -> Iterator[np.ndarray]:
-    """Turn the sound up or down, easing off for the few peaks that would go over. Nothing is delayed."""
-    sound = np.memmap(path, "<i2", "r", offset=44).reshape(-1, 2)
-    hop = AUDIO_RATE // 1000
-    peaks = np.concatenate([np.abs(sound[at: at + hop * 60000].astype(np.float32)).max(axis=1) for at in range(0, len(sound), hop * 60000)]) / 32768 * gain
-    peaks = np.pad(peaks, (0, -len(peaks) % hop)).reshape(-1, hop).max(axis=1)
-    need = np.minimum(1.0, PEAK / np.maximum(peaks, 1e-6))
-    reach = 6                                                                     # milliseconds looked at either side
-    low = np.min(np.lib.stride_tricks.sliding_window_view(np.pad(need, reach, mode="edge"), 2 * reach + 1), axis=1)
-    smooth = np.convolve(np.pad(low, reach // 2, mode="edge"), np.ones(reach + 1) / (reach + 1), "valid")
-    centres = (np.arange(len(smooth)) + 0.5) * hop
-    for at in range(0, len(sound), BLOCK):
-        block = sound[at: at + BLOCK].astype(np.float32) / 32768
-        yield block * (np.interp(np.arange(at, at + len(block)), centres, smooth) * gain).astype(np.float32)[:, None]
-
-
 # ---------------------------------------------------------------- joining
 
 def join(video: Video, clips: Sequence[Clip], sound: Path, out: Path) -> None:
@@ -365,7 +283,9 @@ def _srt(easel: board.Easel) -> str:
 
 def render(video: Video) -> Dict[str, Any]:
     """Build both videos from the approved cut and storyboard."""
-    review.must_be_approved(video, "cut", "board")
+    review.must_be_approved(video, *review.gates(video))
+    if video.ad:
+        ads.must_be_complete(video)
     video.check_original()
     with alone(video.work / "render.lock", "Another render of this video is running. Waiting for it."):
         return _render(video)
@@ -384,13 +304,14 @@ def _render(video: Video) -> Dict[str, Any]:
         progress.tell("Joining")
         video.out.mkdir(parents=True, exist_ok=True)
         sound = video.work / "programme.wav"
-        level = programme(video, easel.timeline, sound, easel.board["style"].get("sound", {}).get("level"))
+        level = programme(video, easel.timeline, sound, easel.board["style"].get("sound", {}).get("level"), easel.board.get("music"))
         files = {}
         for name in easel.board["formats"]:
             out = video.out / f"{video.slug}-{name}.mp4"
             join(video, [clip for clip in clips if clip.format == name], sound, out)
             files[name] = {"file": out.name, "bytes": out.stat().st_size, "width": FORMATS[name]["width"], "height": FORMATS[name]["height"]}
-        write_atomic(video.out / f"{video.slug}.srt", _srt(easel).encode("utf-8"))
+        if not video.ad:
+            write_atomic(video.out / f"{video.slug}.srt", _srt(easel).encode("utf-8"))
         progress.tell("Checking the sync at every cut")
         checks = {name: sync.check(video, easel, [clip for clip in clips if clip.format == name], video.out / files[name]["file"], level) for name in files}
     finally:
@@ -400,10 +321,10 @@ def _render(video: Video) -> Dict[str, Any]:
     same = before.get("recipe") == recipe                                         # made once more: it keeps its number, their approval and what was new in it
     new = {beat["id"] for beat in before["beats"] if beat["fresh"]} if same else beats
     result = {
-        "version": before.get("version", 0) + (not same), "at": now(), "cut_version": easel.cuts["version"], "board_version": easel.board["version"], "frames": easel.timeline.frames,
-        "recipe": recipe, "files": files, "subtitles": f"{video.slug}.srt", "sound": level, "took": round(time.monotonic() - began), "rendered": len(beats),
+        "version": before.get("version", 0) + (not same), "at": now(), "cut_version": None if video.ad else easel.cuts["version"], "board_version": easel.board["version"], "frames": easel.timeline.frames,
+        "recipe": recipe, "files": files, "subtitles": "" if video.ad else f"{video.slug}.srt", "sound": level, "took": round(time.monotonic() - began), "rendered": len(beats),
         "beats": [{"id": place["id"], "from": place["from"], "to": place["to"], "line": place["line"], "kind": easel.beats[place["id"]]["visual"]["kind"],
-                   "missing": board.missing(video, easel.visual(place["id"])), "fresh": place["id"] in new,
+                   "missing": easel.missing(easel.visual(place["id"])), "fresh": place["id"] in new,
                    "clips": {clip.format: clip.file for clip in clips if clip.beat == place["id"]}} for place in easel.placed],
         "sync": checks, "approved": before["approved"] if same else None,
     }
@@ -421,9 +342,11 @@ def describe(video: Video, result: Dict[str, Any]) -> str:
         lines += [f"    at {clock(seam['at'])}: {seam['note']}" for seam in report["seams"] if not seam["ok"]]
     sound = result["sound"]
     if sound["was"] is not None and abs(sound["gain"]) >= 0.5:
-        lines.append(f"  Voice {'raised' if sound['gain'] > 0 else 'lowered'} by {abs(sound['gain']):.1f} dB, to {sound['now']:.0f} LUFS")
+        lines.append(f"  {'Music' if video.ad else 'Voice'} {'raised' if sound['gain'] > 0 else 'lowered'} by {abs(sound['gain']):.1f} dB, to {sound['now']:.0f} LUFS")
     for beat in result["beats"]:
         if beat["missing"]:
             lines.append(f"! {beat['id']} shows you talking for now. Missing: {beat['missing']}")
+    if video.ad and sound["was"] is None:
+        lines.append("  No sound: the files have a silent track.")
     lines.append(f"Rendered {result['rendered']} of {len(result['beats'])} beats in {result['took']} s.")
     return "\n".join(lines)

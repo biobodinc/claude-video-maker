@@ -24,7 +24,7 @@ class ServerDesk {
   /** `version` keeps the browser from showing an older file with the same name. */
   media(path, version) { return `media/${encodeURIComponent(this.slug)}/${path}${version ? `?v=${version}` : ""}`; }
   async film(path, version) { return this.media(path, version); }
-  sound() { return this.media("work/player.wav"); }
+  sound(version) { return this.media("work/player.wav", version); }
 
   async peaks() {
     const reply = await fetch(this.media("work/peaks.bin"));
