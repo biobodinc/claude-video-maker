@@ -87,7 +87,7 @@ ve.py board spring-sale --drop b4
 |---|---|---|
 | `photo` | One picture over the whole frame, with a line on strips of colour so it can be read on any photo. A product on a plain colour, or one that is cut out, stands whole on its colour. | **`file`**, `text`, `note`, `at` (`top`, `bottom`), `on`, `move` |
 | `product` | Type beside the picture at 16:9, above it at 9:16 | **`file`**, **`text`**, `note`, `tag` (a price, or a word like “New”), `side` (`left`, `right`), `field` |
-| `photos` | Two to six pictures, one after another over the whole frame, or together with `"how": "grid"` | **`files`**, `text`, `note`, `how`, `on` (cuts), `field` (grid) |
+| `photos` | Two to six pictures, one after another over the whole frame, or together with `"how": "grid"`. Two products can overlap with `"how": "pair"`, which shows both larger. | **`files`**, `text`, `note`, `how`, `on` (cuts), `field` (grid, pair) |
 | `title` | Only type, as large as it goes | **`text`**, `note`, `field` |
 | `list` | One to six short points, one after another | **`items`**, `text` (a heading), `note`, `file`, `side`, `field` |
 | `price` | The price as large as it goes, the old one struck out | **`price`**, `was`, `text`, `note`, `file`, `side`, `field` |
@@ -99,6 +99,7 @@ ve.py board spring-sale --drop b4
 - `field` is the colour the type stands on, `on` the colour of the strips and `behind` the colour a cut-out stands on: `ground`, `ink`, `accent`, `support`, or one like `#0b5d3b`. An ink that can be read on it is chosen for you.
 - `focus` is `[x, y]`, the point that has to stay in view when a photo is cropped. The default is a little above the middle, where heads are. The tall shape shows only a strip of a wide photo, so this often needs setting there.
 - `fit` is `fill` (cropped to fill its room) or `whole`. Photos fill; cut-outs and products on a plain colour are shown whole. When the point is something on the product, such as a print or a label, `"fit": "fill"` brings it close.
+- In a `pair` the second product stands in front of the first, as large as both can be without covering what is printed on it. A product on a plain colour is cut out for this. When its outline is too faint for that, the two stand side by side and the board says so.
 - Empty space around a product is trimmed, so it doesn't come out small in a photo with a wide margin. The sheet shows what is left, and `focus` counts on that.
 - `move` is `in`, `out`, `left`, `right`, `pan` or `none`. Left out, wide photos pan and the others take turns moving in and out.
 - `enter: "cut"` has everything in place from the first frame.
@@ -115,11 +116,24 @@ In a page of your own, list words that its script writes under `"says"`, so they
 
 With a length, the ad lasts exactly that long and the time is shared out by how much there is to read and to see. Without one (`"length": null`) every beat gets the time it needs. When the board says that it moves fast, or that a beat has a lot to read, take words or beats away.
 
-The only sound file beside the pictures is used from its beginning. It fades in and out and is brought to −14 LUFS, as YouTube plays it. `music` in a plan is `true` for the piece that is there, `false` for silence, or a certain piece from a certain second: `{"file": "tune.mp3", "start": 12.5}`.
+The only sound file beside the pictures is used from its beginning. It is brought to −14 LUFS, as YouTube plays it, and fades out at the end; its speed and pitch stay as they are. `music` in a plan is `true` for the piece that is there, `false` for silence, or a certain piece from a certain second: `{"file": "tune.mp3", "start": 12.5}`.
 
 - Start where the piece gets going, not on its quiet intro. If too little is left after `start`, the board says when the music would stop.
-- The beats don't follow the music by themselves. To land a cut on a beat of the music, set `seconds`.
-- Ask whether they may use the piece in an ad. A song they can stream usually isn't cleared for that.
+- Ask whether they may use the piece in an ad. A song they can stream usually isn't cleared for that, and a library that is free for creators often wants a licence for a company's own ads. Tell them which credit it asks for.
+
+### Cuts on the beat
+
+Say how fast the music is, start it on one of its beats, and make every scene a whole number of beats long. At 122 beats a minute, four of them last 4 × 60 / 122 = 1.967213 s:
+
+```json
+{"length": null, "music": {"file": "tune.wav", "start": 0, "bpm": 122},
+ "beats": [{"id": "b1", "seconds": 1.967213}, {"id": "b2", "seconds": 1.967213, "visual": {"enter": "cut"}}]}
+```
+
+- `"enter": "cut"` has the whole picture there on the beat. A scene that sweeps in starts on it and arrives later.
+- Inside a scene, the second product of a pair joins on the next beat, and the pictures of a grid, or those that take turns, come on beats. After a hard cut, a headline's stressed words take their colour on the next beat too.
+- The board says which scenes start between two beats.
+- `bpm` is theirs to know or yours to find: on the page of the piece, or by measuring the distance between its drum hits. Check it at the end of the ad too, where a small error has added up.
 
 ## The look
 
@@ -146,7 +160,7 @@ When no kind shows it, write a page fragment into `videos/spring-sale/`, as in [
 ```
 
 - `BEAT` has `seconds`, `format`, `width`, `height`, `safe` and `pictures` (`[{src, width, height, clear, ground}]`).
-- Next to the movements in visuals.md there are `come(".mask > span", at)` (lines of type, there from the first frame when `at` is 0), `strips("#line", at)`, `land(el, at)`, `slam(el, at)`, `unveil(el, [x, y, width, height], side, at)` and `turns(".picture", [0, 0.5, 1])`. `headline("#box", text, {width, height, most})` breaks a line where it reads best, and `fit("#row", {width, height, most})` sizes one line.
+- Next to the movements in visuals.md there are `come(".mask > span", at)` (lines of type, there from the first frame when `at` is 0), `strips("#line", at)`, `land(el, at)`, `slam(el, at)`, `hit(el, at, seconds)`, `unveil(el, [x, y, width, height], side, at)` and `turns(".picture", [0, 0.5, 1])`. `headline("#box", text, {width, height, most})` breaks a line where it reads best, and `fit("#row", {width, height, most})` sizes one line.
 - Have something on screen from the very first frame, or the cut before it flashes empty.
 
 ## Before they see it
@@ -171,7 +185,7 @@ A change needs a new approval unless a note of theirs asked for it (`--for-note`
 | A beat added or dropped | In an ad of a fixed length all of them, because the time is shared out again. Otherwise only the new one |
 | Another order | The beat that now opens the ad and the one that used to, and any that end up a frame longer or shorter |
 | A picture replaced under the same name in `raw/` | Every beat that shows it. The storyboard's stills are drawn again as well: show them |
-| Music, its start, loudness | Nothing. The files are only joined again |
+| Music, its start, loudness | Nothing. The files are only joined again. With another `bpm`, the scenes that follow the beat |
 | Colours, fonts, motion | Everything |
 
 ## What it can't do
@@ -181,5 +195,5 @@ Say so when it matters, and don't promise it:
 - Only 16:9 and 9:16. Square and 4:5 aren't possible yet.
 - No voice-over, recorded or generated.
 - Only still pictures. A moving clip can't be part of an ad.
-- It doesn't generate pictures or remove backgrounds. A cut-out has to come cut out.
-- It doesn't cut to the beat of the music by itself.
+- It doesn't generate pictures. It cuts a product out of a plain colour, but not out of a real scene.
+- It doesn't hear how fast a piece of music is. With the `bpm` it can cut on the beat.

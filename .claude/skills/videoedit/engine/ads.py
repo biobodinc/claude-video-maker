@@ -7,6 +7,7 @@ are kept beside the plan, so anything else that turns up on screen is pointed ou
 from __future__ import annotations
 
 import copy
+import math
 import re
 from dataclasses import dataclass
 from fractions import Fraction
@@ -258,6 +259,8 @@ def _music(video: Video, given: Material, wanted: Any) -> Any:
     wanted = {"file": wanted} if isinstance(wanted, str) else {} if wanted is True else wanted
     if not isinstance(wanted, dict) or not isinstance(wanted.get("start", 0), (int, float)) or wanted.get("start", 0) < 0:
         raise Problem("The plan's “music” can't be read.", 'Use true for the music that is there, false for silence, or {"file": "name.mp3", "start": 12} to start at second 12 of it.')
+    if wanted.get("bpm") is not None and not (isinstance(wanted["bpm"], (int, float)) and 40 <= wanted["bpm"] <= 240):
+        raise Problem("The music's “bpm” can't be right.", "It is how many beats the music has in a minute, from 40 to 240. Leave it out when you don't know.")
     path = _file(video.project, wanted["file"], MUSIC_TYPES, [video.project.absolute(place) for place in video.meta["material"]]) if wanted.get("file") else given.music
     if not path:
         return None
@@ -284,6 +287,10 @@ def _check(video: Video, board: Dict[str, Any]) -> None:
             wrong.append(f"{name}: a {kind} needs a “file”, or “needs” with a picture still to be made")
         if kind == "photos" and not (isinstance(visual.get("files"), list) and 2 <= len(visual["files"]) <= 6):
             wrong.append(f"{name}: “files” should be a list of two to six pictures")
+        elif kind == "photos" and visual.get("how", "cuts") not in ("cuts", "grid", "pair"):
+            wrong.append(f"{name}: “how” is cuts, grid or pair")
+        elif kind == "photos" and visual.get("how") == "pair" and len(visual["files"]) != 2:
+            wrong.append(f"{name}: a pair is two pictures")
         if kind == "list" and not (isinstance(visual.get("items"), list) and 1 <= len(visual["items"]) <= 6 and all(isinstance(item, str) or (isinstance(item, dict) and item.get("text")) for item in visual["items"])):
             wrong.append(f"{name}: “items” should be a list of one to six short lines")
         if kind == "custom" and visual.get("page") and not (video.dir / visual["page"]).is_file():
@@ -436,6 +443,10 @@ class Easel:
                 lines += [f"The music ends at {clock(max(0.0, left))} and the ad at {clock(end)}, so the rest is silent. Start the music earlier, take another piece, or make the ad shorter."] if left < end - 0.5 else []
             except Problem as problem:
                 lines.append(f"{problem} {problem.fix}")
+            pulse, fps = 60 / music["bpm"] if music.get("bpm") else 0, float(self.video.fps)
+            late = [place["id"] for place in self.placed[1:] if pulse and abs(math.remainder(place["from"] / fps, pulse)) > 1.01 / fps]
+            if late:
+                lines.append(f"{', '.join(late)}: {'starts' if len(late) == 1 else 'start'} between two beats of the music. One beat lasts {pulse:.6f} s, so give the scenes \"seconds\" that are a multiple of that.")
         return lines
 
     def summary(self) -> str:
@@ -443,22 +454,34 @@ class Easel:
         music = self.board["music"]
         return f"music: {Path(music['file']).name}{' from ' + clock(music['start']) if music['start'] else ''}" if music else "no sound"
 
-    def _scene(self, place: Dict[str, Any], name: str, still: bool) -> Tuple[scenes.Scene, Dict[str, Tuple[Path, int]]]:
+    def _scene(self, place: Dict[str, Any], name: str, still: bool) -> Tuple[scenes.Scene, Dict[str, adscenes.Use]]:
         visual = self.visual(place["id"])
-        return adscenes.build(self.beat(place), visual, self.board["style"], name, self.shown(visual), still, first=place is self.placed[0])
+        return adscenes.build(self.beat(place), visual, self.board["style"], name, self.shown(visual), still, first=place is self.placed[0], pulses=self.pulses(place))
+
+    def pulses(self, place: Dict[str, Any]) -> List[float]:
+        """When the music has a beat while a scene is up, in the scene's own seconds. One that falls on the cut itself is left out. Nothing when nobody said how fast the music is."""
+        bpm, opens, closes = (self.board["music"] or {}).get("bpm"), place["from"] / self.video.fps, place["to"] / self.video.fps
+        if not bpm:
+            return []
+        beat = 60 / bpm
+        moments = [number * beat - float(opens) for number in range(math.ceil(float(opens) / beat), math.ceil(float(closes) / beat))]
+        return [round(moment, 4) for moment in moments if moment > min(0.12, beat / 4)]
 
     def sketch(self, place: Dict[str, Any], name: str) -> Tuple[scenes.Scene, Dict[str, Tuple[str, Callable[[Path], Any]]]]:
         """The scene for a still, and for each file its page uses the name it is kept under and how to make it."""
         scene, uses = self._scene(place, name, True)
-        return scene, {file: (f"picture-{digest(self._key(path, width))}{Path(file).suffix}", lambda out, path=path, width=width: self.album.ready(path, width, out)) for file, (path, width) in uses.items()}
+        return scene, {file: (f"picture-{digest(self._key(*use))}{Path(file).suffix}", lambda out, use=use: self._copy(*use, out)) for file, use in uses.items()}
 
     def clip(self, place: Dict[str, Any], name: str) -> Tuple[scenes.Scene, Dict[str, Tuple[str, Callable[[Path], Any]]]]:
         """The scene as it is rendered, and for each file its page uses a fingerprint and how to make it."""
         scene, uses = self._scene(place, name, False)
-        return scene, {file: (digest(self._key(path, width)), lambda out, path=path, width=width: self.album.ready(path, width, out)) for file, (path, width) in uses.items()}
+        return scene, {file: (digest(self._key(*use)), lambda out, use=use: self._copy(*use, out)) for file, use in uses.items()}
 
-    def _key(self, path: Path, width: int) -> List[Any]:
-        return [MADE, self.album.print(path), width]
+    def _copy(self, path: Path, width: int, free: bool, out: Path) -> None:
+        self.album.ready(path, width, out, free)
+
+    def _key(self, path: Path, width: int, free: bool) -> List[Any]:
+        return [MADE, self.album.print(path), width, *(["cut out"] if free else [])]
 
 
 def must_be_complete(video: Video) -> None:

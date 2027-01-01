@@ -14,13 +14,15 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
-from .pictures import SOFT, Facts
+from .pictures import SOFT, Facts, together
 from .scenes import LOOKS, Beat, Box, Footage, Look, Scene, Stage, _fragment, css_box, plain
 from .style import contrast
 
 EARLY = 0.002                                                 # a change of picture lands this much before its frame, so rounding can never make it a frame late
 FOCUS = (0.5, 0.4)                                            # what a crop keeps when nobody says: heads are above the middle
+UNDER = 1600.0                                                # tall: from here down lies the app's own text, so a product stands above it
 Picture = Tuple[Path, Facts]
+Use = Tuple[Path, int, bool]                                  # an original, how wide a copy the page needs, and whether it is cut out of its plain colour
 
 
 @dataclass(frozen=True)
@@ -58,22 +60,23 @@ def _ink_on(colours: Dict[str, str], mark: str) -> str:
 @dataclass
 class AdStage(Stage):
     pictures: Dict[str, Picture] = field(default_factory=dict)              # the person's pictures, by the name the plan gives them
-    uses: Dict[str, Tuple[Path, int]] = field(default_factory=dict)         # file in assets/ -> the original, and how wide a copy the page needs
+    uses: Dict[str, Use] = field(default_factory=dict)                      # by the file's name in assets/
+    pulses: Sequence[float] = ()                                            # when the music has a beat while this scene is up, in its own seconds
 
-    def copy(self, path: Path, facts: Facts, width: float) -> str:
+    def copy(self, path: Path, facts: Facts, width: float, free: bool = False) -> str:
         """The name, inside assets/, of a copy wide enough for this."""
         name = f"pic{len(self.uses) + 1}.{'png' if facts.clear or facts.ground else 'jpg'}"
-        self.uses[name] = (path, min(facts.width, max(20, math.ceil(width / 20) * 20)))
+        self.uses[name] = (path, min(facts.width, max(20, math.ceil(width / 20) * 20)), free)
         if width > facts.width * SOFT:
             what = f"The product in {path.name}" if facts.clear or facts.ground else path.name
             self.advice.append(f"{what} is only {facts.width}×{facts.height}, so it looks soft at {self.shape}. A bigger version would be sharper.")
         return name
 
-    def shot(self, file: str, box: Box, name: str, focus: Sequence[float] = FOCUS, contain: bool = False, grow: float = 1.0) -> Box:
+    def shot(self, file: str, box: Box, name: str, focus: Sequence[float] = FOCUS, contain: bool = False, grow: float = 1.0, free: bool = False) -> Box:
         """One of their pictures in a box. Returns where the whole picture lies in it."""
         path, facts = self.pictures[file]
         scale = (min if contain else max)(box[2] / facts.width, box[3] / facts.height)
-        fitted, _ = self.picture(Footage(self.copy(path, facts, facts.width * scale * grow), facts.width, facts.height, (float(focus[0]), float(focus[1]))), box, name, contain)
+        fitted, _ = self.picture(Footage(self.copy(path, facts, facts.width * scale * grow, free), facts.width, facts.height, (float(focus[0]), float(focus[1]))), box, name, contain)
         seen = min(1.0, box[2] / fitted[2]) * min(1.0, box[3] / fitted[3])
         if not contain and seen < 0.45:
             self.advice.append(f"Only {seen:.0%} of {path.name} is in view at {self.shape}. Check that the part that matters is there.")
@@ -89,12 +92,24 @@ class AdStage(Stage):
     def come(self, name: str, at: float) -> None:
         """Type set with setType comes up line by line. In a scene that is simply there, only its stressed words still take their colour."""
         if self.instant:
-            coloured = 0.35
+            half = self.enter * 0.4                                         # the colour is halfway, and at its quickest, on the beat
+            coloured = next((beat - half for beat in self.pulses if beat > half), 0.35)
         else:
             self.do("come", f"#{name} .mask > span", at, self.enter)
             coloured = at + self.enter * 0.55
         self.do("stress", f"#{name} .em", coloured)
         self.settle(coloured + self.enter * 1.15)
+
+    def in_time(self, count: int) -> bool:
+        """Whether this many things can come one by one on the beats of the music, and still be there for a while."""
+        return 1 < count <= len(self.pulses) + 1 and self.pulses[count - 2] <= self.beat.seconds * 0.55
+
+    def joins(self, index: int, count: int, usual: float) -> float:
+        """When the next of several things comes: on the next beat of the music, or `usual` seconds after the last when it doesn't lead."""
+        if not index or not self.in_time(count):
+            return index * usual
+        fps = float(self.beat.fps)
+        return round(round(self.pulses[index - 1] * fps) / fps - EARLY, 4)
 
 
 # ---------------------------------------------------------------- shared pieces
@@ -143,10 +158,10 @@ def _beside(stage: AdStage, visual: Dict[str, Any], box: Box, side: str, name: s
     path, facts = stage.pictures[file]
     push = stage.style["motion"]["push"]
     if _whole(facts, visual):
+        room, box = _above(stage.look, box), _above(stage.look, box, 24)
         stage.add(f'<div class="fill" id="{name}-side">')
         stage.layer(_behind(stage, facts, visual), box, f"{name}-field")
-        room = _above(stage.look, box)
-        edge = (60 if facts.ground else 90, 10 if facts.ground else 60)
+        edge = (24 if facts.ground else 90, 10 if facts.ground else 60)            # a product on a plain colour brings some room of its own
         inner = (room[0] + edge[0], room[1] + edge[1], room[2] - 2 * edge[0], room[3] - 2 * edge[1])
         stage.shot(file, inner, name, visual.get("focus", (0.5, 0.5)), contain=True)
         stage.add("</div>")
@@ -196,9 +211,10 @@ def _lines(visual: Dict[str, Any], how: str) -> str:
     return f"“{plain(visual['text'])}” {how}." if visual.get("text") else ""
 
 
-def _above(look: Look, box: Box) -> Box:
-    """The part of a box where a product is seen. Tall: the lowest part of the screen lies under the app's own text, so the product stands above it."""
-    return (*box[:3], min(box[3], 1616.0 - box[1])) if look.tall else box
+def _above(look: Look, box: Box, more: float = 0.0) -> Box:
+    """The part of a box where a product is seen. Tall: the lowest part of the screen lies under the app's own text, so the product stands above it.
+    The product's own colour ends a little (`more`) below that, and the scene's colour closes the picture off."""
+    return (*box[:3], min(box[3], UNDER + more - box[1])) if look.tall else box
 
 
 def _room(stage: AdStage, visual: Dict[str, Any]) -> Box:
@@ -299,9 +315,17 @@ def photos(stage: AdStage, visual: Dict[str, Any]) -> None:
     if len(files) < len(visual.get("files", [])) or not files:
         _needed(stage, stage.look.full, {"needs": visual.get("needs") or ", ".join(file for file in visual.get("files", []) if file not in stage.pictures)})
         return _strips(stage, visual, 0.12)
-    if visual.get("how", "cuts") == "grid":
+    if visual.get("how", "cuts") == "pair":
+        apart = _pairs(stage, visual, files)
+        if not apart:
+            return _pair(stage, visual, files)
+        stage.advice.append(apart)
+    if visual.get("how", "cuts") != "cuts":
         return _grid(stage, visual, files)
     look, frames, fps, times = stage.look, stage.beat.frames, float(stage.beat.fps), []
+    starts = [round(index * frames / len(files)) for index in range(len(files))]
+    beats = [0, *(min((round(pulse * fps) for pulse in stage.pulses), key=lambda one: abs(one - start), default=0) for start in starts[1:])]
+    starts = beats if len(set(beats)) == len(files) else starts                           # with music whose speed is known, they change on its beats
     for index, file in enumerate(files):
         facts = stage.pictures[file][1]
         stage.add(f'<div class="fill turn" id="turn{index}">')
@@ -311,12 +335,12 @@ def photos(stage: AdStage, visual: Dict[str, Any]) -> None:
         else:
             stage.shot(file, look.full, f"shot{index}", visual.get("focus", FOCUS), grow=1.08)
         stage.add("</div>")
-        first, until = round(index * frames / len(files)), round((index + 1) * frames / len(files))
+        first, until = [*starts, frames][index:index + 2]
         times.append(max(0.0, round(first / fps - EARLY, 4)))
         stage.do("push", f"#shot{index}-shot", *((1.0, 1.07) if not _whole(facts, visual) else (0.94, 1.0)), times[-1], (until - first) / fps + 0.05)
     stage.do("turns", ".turn", times)
     stage.settle(times[-1] + min(0.1, 0.5 * frames / len(files) / fps))
-    stage.says(f"{len(files)} pictures follow each other, {frames / fps / len(files):.1f} s each, every one moving a little closer.")
+    stage.says(f"{len(files)} pictures follow each other{', changing on the beat of the music' if starts is beats else f', {frames / fps / len(files):.1f} s each'}, every one moving a little closer.")
     shown = [stage.pictures[file][1] for file in files]
     _strips(stage, visual, 0.12, [_behind(stage, facts, visual) for facts in shown] if all(_whole(facts, visual) for facts in shown) else [])
 
@@ -326,13 +350,14 @@ def _grid(stage: AdStage, visual: Dict[str, Any], files: List[str]) -> None:
     stage.layer(on, look.full, "back")
     room, area, _ = _halves(look, visual, 0.6) if visual.get("text") else ((0, 0, 0, 0), look.full, "")
     shown = [stage.pictures[file][1] for file in files]
-    seen = _above(look, area) if all(_whole(facts, visual) for facts in shown) else area
+    whole = all(_whole(facts, visual) for facts in shown)
+    seen, area = (_above(look, area), _above(look, area, 24)) if whole else (area, area)
     cells, gap, step = _cells(seen, shown), 12, min(0.2, stage.beat.seconds * 0.35 / len(files))
     for index, (file, (x, y, width, height)) in enumerate(zip(files, cells)):
         facts, name = stage.pictures[file][1], f"cell{index}"
         last = y + height > seen[1] + seen[3] - 1
         box = (x + gap / 2 * (x > area[0]), y + gap / 2 * (y > area[1]), width - gap / 2 * ((x > area[0]) + (x + width < area[0] + area[2] - 1)), height - gap / 2 * ((y > area[1]) + (not last)))
-        cell = (*box[:3], area[1] + area[3] - box[1]) if last else box                       # the lowest row goes down to the edge
+        cell = (*box[:3], area[1] + area[3] - box[1]) if last else box                       # the lowest row goes down to the end of the area
         stage.add(f'<div class="fill" id="{name}">')
         if _whole(facts, visual):
             stage.layer(_behind(stage, facts, visual), cell, f"{name}-field")
@@ -344,12 +369,57 @@ def _grid(stage: AdStage, visual: Dict[str, Any], files: List[str]) -> None:
         stage.do("push", f"#{name}-pic-shot", *((0.95, 1.0) if _whole(facts, visual) else (1.0, 1.05)), 0, stage.beat.seconds)
         if not stage.instant:
             # Every cell opens inside its own bounds: the clip is reckoned on the whole frame, which this layer covers.
-            stage.do("unveil", f"#{name}", cell, "top", index * step, stage.enter * 0.9)
-    stage.settle(0.0 if stage.instant else len(files) * step + stage.enter)
+            stage.do("unveil", f"#{name}", cell, "top", stage.joins(index, len(files), step), stage.enter * 0.9)
+    stage.settle(0.0 if stage.instant else stage.joins(len(files) - 1, len(files), step) + step + stage.enter)
     if visual.get("text"):
         _type(stage, visual, room, on, 0.0)
         _note(stage, visual, stage.enter * 0.7)
     stage.says(" ".join(filter(None, (f"{len(files)} pictures {'stand' if stage.instant else 'open one after another'} in a grid and keep moving slowly.", _lines(visual, "is there from the first frame" if stage.instant else "comes up line by line")))))
+
+
+def _pair(stage: AdStage, visual: Dict[str, Any], files: List[str]) -> None:
+    """Two products on one colour, the second in front of the first. As they overlap, both are larger than side by side."""
+    look, on, shown = stage.look, field_of(stage.style, visual.get("field", "ground")), [stage.pictures[file][1] for file in files]
+    stage.layer(on, look.full, "back")
+    room, area, side = _halves(look, visual, 0.6) if visual.get("text") else ((0, 0, 0, 0), look.full, "bottom")
+    (x, y, width, height), panel, edge = _above(look, area), _above(look, area, 24), 16 if look.tall else 36
+    stage.add('<div class="fill" id="pair">')
+    stage.layer(_behind(stage, next((facts for facts in shown if facts.ground), shown[0]), visual), panel, "pair-field")
+    for index, (file, (left, top, wide, high)) in enumerate(zip(files, together(shown, width - 2 * edge, height - 2 * edge))):
+        box = (round(x + edge + left, 2), round(y + edge + top, 2), round(wide, 2), round(high, 2))
+        stage.add(f'<div class="fill lifted" id="pair{index}" style="transform-origin:{box[0] + box[2] / 2:g}px {box[1] + box[3] / 2:g}px">')
+        stage.shot(file, box, f"pair{index}-pic", (0.5, 0.5), contain=True, free=True)
+        stage.add("</div>")
+        stage.do("push", f"#pair{index}-pic-shot", 1 - stage.style["motion"]["push"], 1.0, 0, stage.beat.seconds)
+    stage.add("</div>")
+    second = stage.joins(1, 2, 0.0 if stage.instant else 0.25)
+    if not stage.instant:
+        stage.do("unveil", "#pair", panel, side, 0, stage.enter)
+        stage.do("land", "#pair0", 0, stage.enter * 1.4)
+    if second:
+        stage.do("hit", "#pair1", second, stage.enter)
+        stage.settle(second + stage.enter * 0.9)
+    if visual.get("text"):
+        _type(stage, visual, room, on, 0.0)
+        _note(stage, visual, stage.enter * 0.7)
+    first = "One product is there from the first frame" if stage.instant else "One product lands"
+    stage.says(" ".join(filter(None, (f"{first}, the other joins in front of it {'on the next beat of the music' if stage.in_time(2) else 'right after'}, and both keep growing slowly." if second else
+                                      "Both products are there from the first frame, one in front of the other, and keep growing slowly.",
+                                      _lines(visual, "is there from the first frame" if stage.instant else "comes up line by line")))))
+
+
+def _pairs(stage: AdStage, visual: Dict[str, Any], files: List[str]) -> str:
+    """Why two pictures can't stand in front of each other, or nothing when they can."""
+    for file in files:
+        path, facts = stage.pictures[file]
+        if not _whole(facts, visual) or not (facts.clear or facts.ground):
+            return f"{path.name} is a photo, not a product on a plain colour, so the two stand side by side."
+        if not facts.shape:
+            return f"The outline of {path.name} melts into the colour around it, so it can't be cut out and the two stand side by side."
+    grounds = [facts.ground for facts in (stage.pictures[file][1] for file in files) if facts.ground]
+    if len(grounds) == 2 and max(abs(int(grounds[0][at:at + 2], 16) - int(grounds[1][at:at + 2], 16)) for at in (1, 3, 5)) > 8:
+        return "The two products stand on different colours, so they are shown side by side."
+    return ""
 
 
 def _cells(area: Box, shown: Sequence[Facts]) -> List[Box]:
@@ -430,8 +500,13 @@ def end(stage: AdStage, visual: Dict[str, Any]) -> None:
     """The closing card: who it is, what to do and where. Everything stays until the last frame."""
     look, logo = stage.look, stage.pictures.get(visual.get("logo") or "")
     on, picture = field_of(stage.style, visual.get("field") or _card(stage, logo)), bool(visual.get("file") or visual.get("needs"))
-    room, box, side = _halves(look, visual, seam=1010)
+    # Tall: with only a name, an address or a small line above it, the picture gets all the room they don't need.
+    tight = look.tall and picture and not visual.get("text")
+    high = {"name": 168, "address": 100, "note": 84} if tight else {"name": 260, "address": 150, "note": 90}
+    needs = [200 if logo else high["name"], *(high[part] for part in ("address", "note") if visual.get(part))]
+    room, box, side = _halves(look, visual, seam=look.safe[1] + 72 + sum(needs) + 36 * (len(needs) - 1) if tight else 1010)
     x, y, width, height = room if picture else look.safe
+    width = min(width, look.safe[2])                                                      # as wide as on every other closing card
     stage.layer(on, look.full, "back")
     said = _beside(stage, visual, box, side) if picture else ""
     parts, gap, left = [], 36 if look.tall else 48, float(height)
@@ -445,9 +520,9 @@ def end(stage: AdStage, visual: Dict[str, Any]) -> None:
             stage.advice.append(f"{path.name} is hard to see on this colour. Give the card another field, or use a version of the logo made for it.")
     elif visual.get("name"):
         parts.append('<div class="head" id="name"></div>')
-        left -= 260 + gap
+        left -= high["name"] + gap
     address, note = plain(visual.get("address", "")), visual.get("note", "")
-    left -= (150 + gap if address else 0) + (90 + gap if note else 0)
+    left -= (high["address"] + gap if address else 0) + (high["note"] + gap if note else 0)
     parts += ['<div class="head" id="title"></div>'] if visual.get("text") else []
     parts += [f'<div class="text address" id="address">{html.escape(address)}</div>'] if address else []
     parts += ['<div class="text" id="note"></div>'] if note else []
@@ -458,7 +533,7 @@ def end(stage: AdStage, visual: Dict[str, Any]) -> None:
             stage.do("land", "#logo", at, stage.enter * 1.2)
         order.append("the logo")
     elif visual.get("name"):
-        stage.do("setType", "#name", visual["name"], {"width": width, "height": 260, "most": 250, "lines": 1, "leading": 1})
+        stage.do("setType", "#name", visual["name"], {"width": width, "height": high["name"], "most": 250, "lines": 1, "leading": 1})
         stage.come("name", at)
         order.append(f"“{plain(visual['name'])}”")
     if visual.get("text"):
@@ -468,13 +543,13 @@ def end(stage: AdStage, visual: Dict[str, Any]) -> None:
         order.append(f"“{plain(visual['text'])}”")
     if address:
         at += step
-        stage.do("fit", "#address", {"width": width, "height": 150, "most": 76 if look.tall else 104, "what": address})
+        stage.do("fit", "#address", {"width": width, "height": high["address"], "most": 76 if look.tall else 104, "what": address})
         if not stage.instant:
             stage.do("wipe", "#address", at, "left")
         order.append(f"“{address}”")
     if note:
         at += step
-        stage.do("setType", "#note", note, {"width": width, "height": 90, "most": 44, "least": 26, "lines": 2, "leading": 1.2})
+        stage.do("setType", "#note", note, {"width": width, "height": high["note"], "most": 44, "least": 26, "lines": 2, "leading": 1.2})
         if not stage.instant:
             stage.do("rise", "#note .mask > span", at, stage.enter * 0.9)
         order.append(f"“{plain(note)}”")
@@ -533,10 +608,11 @@ def written(markup: str) -> List[str]:
     return [line for line in (html.unescape(part).strip() for part in re.split(r"<[^>]*>|\n", bare)) if line]
 
 
-def build(beat: Beat, visual: Dict[str, Any], style: Dict[str, Any], look: str, pictures: Dict[str, Picture], still: bool = False, first: bool = False) -> Tuple[Scene, Dict[str, Tuple[Path, int]]]:
+def build(beat: Beat, visual: Dict[str, Any], style: Dict[str, Any], look: str, pictures: Dict[str, Picture], still: bool = False, first: bool = False,
+          pulses: Sequence[float] = ()) -> Tuple[Scene, Dict[str, Use]]:
     """The composition for one beat in one format, and the copies of pictures it needs. The first beat of an ad opens with its words in place:
-    its first frame is what people see before they press play."""
-    stage = AdStage(beat, LOOKS[look], style, None, None, still, instant=visual.get("enter", "cut" if first else "") == "cut", also="ads", pictures=pictures)
+    its first frame is what people see before they press play. `pulses` are the seconds at which the music has a beat after the scene has opened."""
+    stage = AdStage(beat, LOOKS[look], style, None, None, still, instant=visual.get("enter", "cut" if first else "") == "cut", also="ads", pictures=pictures, pulses=pulses)
     KINDS[visual["kind"]](stage, visual)
     settled = min(max(stage.settled, min(0.6, beat.seconds / 2)), max(0.0, beat.seconds - 1.5 / float(beat.fps)))
     return Scene(stage.page(), round(settled, 3), " ".join(line for line in stage.said if line), list(dict.fromkeys(stage.advice)), [], visual["kind"]), stage.uses

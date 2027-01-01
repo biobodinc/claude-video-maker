@@ -125,6 +125,11 @@ function slam(sel, at, d) {
   tl.fromTo(sel, { scale: opens(at) ? 1.4 : 1.7 }, { scale: 1, duration: d, ease: "expo.out" }, at);
   if (!opens(at)) tl.fromTo(sel, { opacity: 0 }, { opacity: 1, duration: d * 0.25, ease: "none" }, at);
 }
+/* Something joins in: it is there at once, a little too large, and settles. For the moment a beat of the music falls on. */
+function hit(sel, at, d) {
+  if (!opens(at)) { gsap.set(sel, { visibility: "hidden" }); tl.set(sel, { visibility: "visible" }, at); }
+  tl.fromTo(sel, { scale: 1.1 }, { scale: 1, duration: d, ease: "expo.out", immediateRender: opens(at) }, at);
+}
 /* Pictures take turns: each stays until the next one's moment. */
 function turns(sel, times) {
   pick(sel).forEach((shot, i) => {

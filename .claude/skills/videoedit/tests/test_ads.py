@@ -15,12 +15,12 @@ from pathlib import Path
 from unittest import mock
 
 import numpy as np
-from PIL import Image, ImageFilter
+from PIL import Image, ImageDraw, ImageFilter
 
 import fixture
 from engine import ads, board, pack, pagecheck, render, review, server, sound, sync
 from engine.core import FORMATS, Problem, Project, Video
-from engine.pictures import Album
+from engine.pictures import Album, together
 
 TOOLS = Path(__file__).resolve().parents[4] / ".tools"
 PLAN = {"beats": [
@@ -247,6 +247,39 @@ class Planning(Shop):
         self.assertIn("There is music now (tune.wav)", about()[0])
 
 
+    def test_scenes_follow_the_beats_of_the_music(self):
+        """Once its speed is known. At 120 beats a minute and 30 frames a second there is one every 15 frames."""
+        tees, music = ["tee-navy.png", "tee-rust.png"], {"file": "tune.wav", "start": 0, "bpm": 120}
+        shown = [{"kind": "title", "text": "Made to *last*."}, *({"kind": "photos", "files": tees, "how": how, "enter": "cut"} for how in ("pair", "cuts")),
+                 {"kind": "photos", "files": tees, "how": "grid"}, {"kind": "price", "price": "29 €", "text": "Until *Sunday*", "enter": "cut"}]
+
+        def pages(**more):
+            with quiet():
+                ads.save_plan(self.video, {"beats": [{"visual": visual, "seconds": 2} for visual in shown], "length": None, **more})
+            easel = ads.Easel(self.video)
+            return [easel.sketch(place, "long")[0].html for place in easel.placed], easel
+        found, easel = pages(music=music)
+        colour = 'stress("#title .em", 0.3)'                                                                 # it takes 0.4 s and is halfway on the beat
+        for page, move in zip(found, (colour, 'hit("#pair1", 0.498, 0.5)', 'turns(".turn", [0.0, 0.998])', '"top", 0.498, 0.45)', colour)):
+            self.assertTrue(move in page, move)
+        self.assertEqual([line for line in easel.remarks() if "beats of the music" in line], [])
+        names = self.names()
+        self.change({"id": names[1], "seconds": 1.8})
+        self.assertIn(f"{', '.join(names[2:])}: start between two beats of the music. One beat lasts 0.500000 s", " ".join(ads.Easel(self.video).remarks()))
+        found, easel = pages(music=True)                                                                     # nobody said how fast it is
+        self.assertFalse('hit("' in found[1] or colour in found[0])
+        self.refused(lambda: self.change(music={**music, "bpm": 1200}), "bpm")
+
+    def test_a_pair_is_two_products(self):
+        self.refused(lambda: self.plan({"kind": "photos", "files": ["tee-navy.png", "tee-rust.png", "street.jpg"], "how": "pair"}), "a pair is two pictures")
+        self.refused(lambda: self.plan({"kind": "photos", "files": ["tee-navy.png", "tee-rust.png"], "how": "stack"}), "“how” is cuts, grid or pair")
+        self.plan({"kind": "photos", "files": ["tee-navy.png", "street.jpg"], "how": "pair"})
+        easel = ads.Easel(self.video)
+        scene, _ = easel.sketch(easel.placed[0], "long")
+        self.assertIn('id="cell1"', scene.html)
+        self.assertIn("street.jpg is a photo, not a product on a plain colour, so the two stand side by side.", scene.advice)
+
+
 class Pictures(Shop):
     def test_what_is_in_them(self):
         shop, album = self.root / "raw" / "shop", Album(self.video)
@@ -274,6 +307,75 @@ class Pictures(Shop):
         self.assertLess(np.abs(ready - wanted).max(), 12)
         self.assertEqual({tuple(ready[at]) for at in ((0, 0), (0, -1), (-1, 0), (-1, -1), (0, 250), (-1, 250))}, {(255.0, 255.0, 255.0)})
         self.assertEqual(path.read_bytes(), before)
+
+    def test_a_product_can_be_cut_out_of_its_plain_colour(self):
+        """All of it, with what is white on it, and without a rim of the white around it. Not when there is no clear line to cut along."""
+        photo = Image.new("RGB", (900, 900), "white")
+        photo.paste("#e9eaec", (200, 150, 700, 750))
+        soft, photo = (photo.filter(ImageFilter.GaussianBlur(by)) for by in (40, 2.5))                       # a photo fades into the white over a few pixels
+        photo.paste("white", (350, 300, 550, 450))                                                           # printed on it, in the colour of what is around it
+        floor = photo.copy()
+        floor.paste("#f4f4f4", (0, 600, 900, 900))                                                           # the table it stands on
+        floor.paste("#e9eaec", (200, 600, 700, 750))
+        album, facts = Album(self.video), {}
+        for name, picture in (("clear.jpg", photo), ("soft.jpg", soft), ("floor.jpg", floor)):
+            picture.save(self.root / "raw" / name, quality=90)
+            facts[name] = album.facts(self.root / "raw" / name)
+            self.assertTrue(facts[name].ground, name)
+        self.assertEqual([bool(one.shape) for one in facts.values()], [True, False, False])
+        album.ready(self.root / "raw" / "clear.jpg", 600, self.root / "free.png", free=True)
+        free, scale = np.asarray(shown(self.root / "free.png"), int), 600 / facts["clear.jpg"].width
+        left, top = facts["clear.jpg"].part[:2]
+        at = lambda x, y: tuple(free[round((y - top) * scale), round((x - left) * scale)])
+        self.assertEqual([at(x, y)[3] for x, y in ((190, 140), (450, 142), (190, 450), (210, 160), (450, 375), (690, 740))], [0, 0, 0, 255, 255, 255])
+        self.assertLess(np.abs(free[free[..., 3] > 0][:, :3] - (233, 234, 236)).sum(axis=1).max(), 70)       # the print is as white as it was
+        rim = (free[..., 3] > 128) & (np.asarray(Image.fromarray((free[..., 3] > 128).astype(np.uint8)).filter(ImageFilter.MinFilter(3))) == 0)
+        self.assertLess(np.abs(free[rim][:, :3] - (233, 234, 236)).sum(axis=1).mean(), 9)                    # and the outline has none of the white
+        trimmed = Image.new("RGB", (900, 900), "white")
+        trimmed.paste("#eeeef0", (200, 150, 700, 750))                                                       # a nearly white trim around a dark product is no fading
+        trimmed.paste("#23304e", (208, 158, 692, 742))
+        trimmed.filter(ImageFilter.GaussianBlur(0.8)).save(self.root / "raw" / "trimmed.jpg", quality=92)
+        facts = album.facts(self.root / "raw" / "trimmed.jpg")
+        album.ready(self.root / "raw" / "trimmed.jpg", facts.width, self.root / "trimmed.png", free=True)
+        free, was = np.asarray(shown(self.root / "trimmed.png"), int), np.asarray(shown(self.root / "raw" / "trimmed.jpg").crop(facts.part), int)
+        self.assertLess(np.abs(free[..., :3] - was)[free[..., 3] > 0].max(), 30)                             # the dark cloth is 200 away from it
+        self.assertEqual(free[450 - facts.part[1], 204 - facts.part[0], 3], 255)
+
+    def test_two_products_overlap_without_hiding_what_is_on_them(self):
+        """Larger than side by side, equally large, and inside their room, whatever its shape."""
+        def tee(name, printed):
+            photo = Image.new("RGB", (1000, 1000), "white")
+            draw = ImageDraw.Draw(photo)
+            draw.polygon([(330, 150), (670, 150), (900, 330), (800, 460), (710, 400), (710, 860), (290, 860), (290, 400), (200, 460), (100, 330)], fill="#d9dbe0")
+            for row in range(printed[1], printed[3], 24):                                                    # lines of small type
+                for column in range(printed[0], printed[2], 24):
+                    draw.rectangle((column, row, column + 11, row + 11), fill="#c21f1f")
+            photo.save(self.root / "raw" / name)
+            return Album(self.video).facts(self.root / "raw" / name)
+        print_ = (360, 380, 640, 520)
+        shirts = [tee("one.png", print_), tee("two.png", print_)]
+        full = tee("full.png", (300, 200, 700, 850))
+        for room in ((1048, 762), (1080, 1008), (700, 1200)):
+            with self.subTest(room=room):
+                boxes = together(shirts, *room)
+                body = []
+                for (x, y, wide, high), facts in zip(boxes, shirts):
+                    scale, (left, top, _, _) = wide / facts.width, facts.part
+                    self.assertAlmostEqual(high / wide, facts.height / facts.width, delta=0.03)
+                    body.append([x + (100 - left) * scale, y + (150 - top) * scale, x + (900 - left) * scale, y + (860 - top) * scale, scale])
+                self.assertAlmostEqual(body[0][4], body[1][4], places=3)
+                self.assertTrue(all(-9 < one[0] and -9 < one[1] and one[2] < room[0] + 9 and one[3] < room[1] + 9 for one in body), body)
+                self.assertGreater(body[0][2] - body[0][0], 1.2 * room[0] / 2)                               # side by side each would have half the room
+                scale, first, second = body[0][4], body[0], body[1]
+                corners = [(first[0] + (x - 100) * scale, first[1] + (y - 150) * scale) for x in (print_[0], print_[2]) for y in (print_[1], print_[3])]
+                front = Image.new("1", room)
+                ImageDraw.Draw(front).polygon([(second[0] + (x - 100) * scale, second[1] + (y - 150) * scale) for x, y in
+                                               [(330, 150), (670, 150), (900, 330), (800, 460), (710, 400), (710, 860), (290, 860), (290, 400), (200, 460), (100, 330)]], fill=1)
+                (left, top), (right, bottom) = corners[0], corners[-1]
+                self.assertFalse(np.asarray(front)[round(top):round(bottom), round(left):round(right)].any())
+        one, two = together([full, full], 1048, 762)                                                         # there is something to see all over it: not a corner of that is covered
+        scale = one[2] / full.width
+        self.assertGreater(two[0] + (200 - full.part[0]) * scale, one[0] + (700 - full.part[0]) * scale)
 
     def test_what_is_not_empty_stays(self):
         """Nothing is trimmed when the product fills its photo, or when the colour around it changes on the way to it."""
@@ -319,10 +421,12 @@ class Drawing(Shop):
         {"kind": "photo", "file": "street.jpg", "text": "Made to *last*."}, {"kind": "photo", "file": "street.jpg", "text": "Made to last.", "note": "Heavy cotton, 240 g.", "at": "top", "move": "left"},
         {"kind": "photo", "file": "tee-navy.png"}, {"kind": "product", "file": "tee-navy.png", "text": "Heavy cotton, *240 g*.", "note": "Printed in small runs.", "tag": "29 €"},
         {"kind": "product", "file": "tee-rust.png", "text": "Heavy cotton", "side": "left", "field": "support"}, {"kind": "photos", "files": ["tee-navy.png", "tee-rust.png", "street.jpg"], "text": "Printed in small runs."},
-        {"kind": "photos", "files": ["tee-navy.png", "tee-rust.png"]}, {"kind": "title", "text": "Until *Sunday*.", "field": "accent"}, {"kind": "title", "text": "Heavy cotton. Printed in small runs. Made to last."},
+        {"kind": "photos", "files": ["tee-navy.png", "tee-rust.png"]}, {"kind": "photos", "files": ["tee-navy.png", "tee-rust.png"], "how": "pair", "text": "Made to *last*."},
+        {"kind": "title", "text": "Until *Sunday*.", "field": "accent"}, {"kind": "title", "text": "Heavy cotton. Printed in small runs. Made to last."},
         {"kind": "list", "text": "Made to last", "items": ["Heavy cotton, 240 g", "Printed in small runs", "Made to last"], "file": "tee-rust.png"}, {"kind": "list", "items": ["Heavy cotton", "Small runs"], "field": "#0b5d3b"},
         {"kind": "price", "price": "29 €", "was": "39 €", "text": "Until Sunday", "note": "Order at northfold.example"}, {"kind": "price", "price": "29 €", "file": "tee-navy.png"},
         {"kind": "end", "text": "Order at", "address": "northfold.example", "file": "tee-navy.png"}, {"kind": "end", "logo": False, "name": "Northfold", "address": "northfold.example/heavy-cotton-tees"},
+        {"kind": "end", "logo": False, "name": "Northfold", "address": "northfold.example", "note": "Printed in small runs.", "file": "tee-rust.png"},
         {"kind": "custom", "page": "spin.html", "files": ["tee-rust.png"], "moves": "The tee turns once."}, {"kind": "photo", "needs": "Someone wearing the navy tee outside", "text": "Made to last."}]
 
     def test_every_scene_in_both_shapes(self):
@@ -393,13 +497,14 @@ class Drawing(Shop):
         """Tall: TikTok, Reels and Shorts write over the lowest part of the screen. A product stands above that, alone or next to others."""
         both = ["tee-navy.png", "tee-rust.png"]
         self.plan({"kind": "photos", "files": both, "text": "Made to last"}, {"kind": "photos", "files": [*both, both[0]], "text": "Made to last"}, {"kind": "photos", "files": both},
-                  {"kind": "product", "file": both[0], "text": "Heavy cotton"}, {"kind": "price", "price": "29 €", "file": both[1]}, {"kind": "photo", "file": both[0]})
+                  {"kind": "product", "file": both[0], "text": "Heavy cotton"}, {"kind": "price", "price": "29 €", "file": both[1]}, {"kind": "photo", "file": both[0]},
+                  {"kind": "photos", "files": both, "how": "pair", "text": "Made to last"}, {"kind": "end", "logo": False, "name": "Northfold", "address": "northfold.example", "file": both[1]})
         for (name, shape), picture in fixture.stills(self.video).items():
             if shape == "short":
                 with self.subTest(beat=name):
                     cloth = np.minimum(*(np.abs(picture - colour).sum(axis=2) for colour in ((35, 48, 78), (200, 80, 47)))) < 24
                     self.assertGreater(cloth.mean(), 0.05)
-                    self.assertLess(np.flatnonzero(cloth.any(axis=1))[-1] / len(picture), 1616 / 1920)
+                    self.assertLess(np.flatnonzero(cloth.any(axis=1))[-1] / len(picture), 1600 / 1920)
 
 
 class Deciding(Shop):
@@ -451,7 +556,8 @@ class Hearing(Shop):
         self.assertEqual(len(heard), round(easel.timeline.frames * 48000 / easel.timeline.fps))              # to the sample as long as the picture
         return heard, report
 
-    def test_music_starts_where_asked_and_eases_in_and_out(self):
+    def test_music_starts_where_asked_and_eases_out(self):
+        """It eases in as well where it is cut into. Its own beginning is left as it was made."""
         tune = samples(self.root / "raw" / "shop" / "tune.wav")
         for start in (0.0, 0.8):
             heard, _ = self.programme(music={"file": "tune.wav", "start": start})
@@ -459,7 +565,10 @@ class Hearing(Shop):
             middle = slice(48000, 3 * 48000)
             np.testing.assert_allclose(heard[middle] * 2 ** 0.5, tune[first + middle.start: first + middle.stop], atol=2e-3)     # one channel on two speakers
             level = lambda part: float(np.sqrt(np.mean(part ** 2)))
-            self.assertLess(level(heard[:240]), 0.4 * level(tune[first: first + 240]) + 1e-4)
+            if first:
+                self.assertLess(level(heard[:240]), 0.4 * level(tune[first: first + 240]) + 1e-4)
+            else:
+                np.testing.assert_allclose(heard[:2400] * 2 ** 0.5, tune[:2400], atol=2e-3)
             self.assertLess(level(heard[-960:]), 0.1 * level(heard[middle]))
             self.assertGreater(level(heard[-int(1.4 * 48000): -int(1.2 * 48000)]), 0)
 

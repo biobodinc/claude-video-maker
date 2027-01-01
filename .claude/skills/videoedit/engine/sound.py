@@ -19,7 +19,7 @@ PEAK = 0.84                                # -1.5 dBFS
 MOST_GAIN = 20.0                           # dB
 MOST_PUSH = 2.0                            # dB more, to make up for what easing off at the peaks takes back
 BLOCK = 20 * AUDIO_RATE                    # samples of sound worked on at a time
-EASE_IN, EASE_OUT = 0.05, 1.2              # seconds music takes to come in and to go
+EASE_IN, EASE_OUT = 0.05, 1.2              # seconds music takes to come in, when it doesn't start at its own beginning, and to go
 
 
 def programme(video: Video, timeline: cutlist.Timeline, out: Path, level: Optional[float], music: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
@@ -66,10 +66,10 @@ def _under(video: Video, length: int, music: Optional[Dict[str, Any]]) -> Iterat
     """An ad's sound: the music from where it should start, gone by the last frame or by its own end. Silence without any."""
     first = round(music["start"] * AUDIO_RATE) if music else 0
     ends = max(1, min(length, music_left(video, music, first))) if music else length
-    song = _Reader(stream_sound(video.project.absolute(music["file"])) if music else iter(()))
+    song, comes = _Reader(stream_sound(video.project.absolute(music["file"])) if music else iter(())), EASE_IN * AUDIO_RATE if first else 1
     for done in range(0, length, BLOCK):
         place = np.arange(done, min(length, done + BLOCK))
-        near = np.clip(np.minimum((place + 1) / (EASE_IN * AUDIO_RATE), (ends - place) / (min(EASE_OUT * AUDIO_RATE, ends / 2))), 0.0, 1.0)
+        near = np.clip(np.minimum((place + 1) / comes, (ends - place) / (min(EASE_OUT * AUDIO_RATE, ends / 2))), 0.0, 1.0)
         yield song.read(first + done, len(place)) * ((1 - np.cos(np.pi * near)) / 2).astype(np.float32)[:, None]
 
 

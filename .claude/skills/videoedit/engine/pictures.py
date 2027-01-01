@@ -29,9 +29,12 @@ NEAR = 14                                  # colour levels an edge may stray fro
 PLAIN = 0.92                               # share of each edge that has to be that colour
 EDGE = 0.03                                # how wide an edge is, as a share of the shorter side
 FAINT = 5                                  # colour levels from which something is product or shadow rather than the plain colour around it
+CLEAN = 0.97                               # share of a product that is still there when it has to differ twice as much: less, and its outline melts into that colour
 ROOM = 0.045                               # plain colour that stays around a product, as a share of its longer side; more than an edge
 DRAWN = 2000                               # pixels a drawing (SVG) is turned into
 CELLS = 24                                 # pictures on one sheet
+MAP = 64                                   # squares along the longer side of a product's map
+COVERED = 0.35                             # the largest share of a product that another one may stand in front of
 SOFT = 1.8                                 # shown this much larger than it is, a picture starts to look soft
 
 
@@ -44,6 +47,7 @@ class Facts:
     ground: str = ""                       # the one colour all around it, as on a product photo
     light: float = 0.5                     # how light it is along its outline, from 0 to 1
     part: Sequence[int] = ()               # where the product stands in its file, when the file has more plain colour around it than it needs
+    shape: Sequence[str] = ()              # a product as a small map, when its outline is clear enough to put it in front of something else
 
     @property
     def words(self) -> str:
@@ -74,7 +78,7 @@ class Album:
 
     def facts(self, path: Path) -> Facts:
         name = self.print(path)
-        if name not in self.known:
+        if "shape" not in self.known.get(name, {}):           # not looked at yet, or before there were maps
             found = _examine(self._readable(path), path.name)
             with self.lock:
                 self.known[name] = asdict(found)
@@ -91,16 +95,16 @@ class Album:
         with ThreadPoolExecutor(4) as pool:
             return dict(zip(paths, pool.map(one, paths)))
 
-    def ready(self, path: Path, width: int, out: Path) -> None:
+    def ready(self, path: Path, width: int, out: Path, free: bool = False) -> None:
         """Write a copy this many pixels wide. A product on one plain colour melts into exactly that colour at its very edge,
-        so no seam shows where the page carries on with it."""
+        so no seam shows where the page carries on with it, or with `free` it is cut out."""
         facts = self.facts(path)
         size = (width, max(1, round(facts.height * width / facts.width)))
         image, _ = _upright(self._readable(path), path.name, 0 if facts.part else min(size))
         image = _colours(image.crop(facts.part) if facts.part else image)
         image = image.resize(size, _pillow().Resampling.LANCZOS, reducing_gap=3.0) if image.size != size else image
         if facts.ground:
-            image = _melted(image, facts.ground)
+            image = _cut_out(image, facts.ground) if free else _melted(image, facts.ground)
         out.parent.mkdir(parents=True, exist_ok=True)
         if out.suffix == ".png":
             image.save(out, compress_level=3)
@@ -203,14 +207,16 @@ def _examine(path: Path, name: str) -> Facts:
     image, (width, height) = _upright(path, name, 480)
     image.thumbnail((480, 480), _pillow().Resampling.LANCZOS)
     image = _colours(image)
-    if image.mode == "RGBA":
-        return Facts(width, height, clear=True, light=_outline(image))
     pixels = np.asarray(image, np.int16)
+    if image.mode == "RGBA":
+        return Facts(width, height, clear=True, light=_outline(image), shape=_map(pixels, pixels[..., 3] > 128))
     ground = _plain_edge(pixels)
     part = _product(pixels, ground, width, height) if ground else ()
+    left, top, right, bottom = (round(edge * pixels.shape[1] / width) for edge in part or (0, 0, width, height))
+    shape = _map(pixels[top:bottom, left:right], _apart(pixels, ground)[top:bottom, left:right]) if ground else []
     if part:
         width, height = part[2] - part[0], part[3] - part[1]
-    return Facts(width, height, ground=ground, light=round(float(_light(pixels).mean()), 3), part=part)
+    return Facts(width, height, ground=ground, light=round(float(_light(pixels).mean()), 3), part=part, shape=shape)
 
 
 def _light(pixels: np.ndarray) -> np.ndarray:
@@ -255,6 +261,111 @@ def _product(pixels: np.ndarray, ground: str, width: int, height: int) -> Tuple[
     left, top, right, bottom = (max(0, int((columns[0] - room) * scale)), max(0, int((rows[0] - room) * scale)),
                                 min(width, int((columns[-1] + 1 + room) * scale)), min(height, int((rows[-1] + 1 + room) * scale)))
     return (left, top, right, bottom) if (right - left) * (bottom - top) < 0.94 * width * height else ()
+
+
+def _around(pixels: np.ndarray, ground: str, near: int = FAINT) -> np.ndarray:
+    """Where the plain colour around a product is: everything like it that is joined to the picture's edge. What is like it inside the product stays product."""
+    like = np.abs(pixels[..., :3] - _rgb(ground)).max(axis=2) <= near
+    found = np.zeros_like(like)
+    found[0], found[-1], found[:, 0], found[:, -1] = like[0], like[-1], like[:, 0], like[:, -1]
+    grown = True
+    while grown:
+        before = found.sum()
+        for field, seen in ((like, found), (like.T, found.T)):                      # along the rows, then along the columns: a stretch that is reached anywhere is reached all over
+            starts = field.copy()
+            starts[:, 1:] &= ~field[:, :-1]
+            stretch = np.cumsum(starts).reshape(field.shape)
+            reached = np.zeros(int(stretch[-1, -1]) + 1, bool)
+            reached[stretch[seen]] = True
+            seen |= field & reached[stretch]
+        grown = found.sum() > before
+    return found
+
+
+def _apart(pixels: np.ndarray, ground: str) -> np.ndarray:
+    """Which pixels are the product, when it stands clearly apart from the plain colour around it. None are when it doesn't: there is no line to
+    cut along in a soft shadow, nor when the product runs out of the picture."""
+    solid, sure = (~_around(pixels, ground, near) for near in (FAINT, 2 * FAINT))
+    rim = np.concatenate([solid[0], solid[-1], solid[:, 0], solid[:, -1]])
+    return solid if sure.sum() >= CLEAN * solid.sum() and rim.mean() < 0.02 else np.zeros_like(solid)
+
+
+def _map(pixels: np.ndarray, solid: np.ndarray) -> List[str]:
+    """A small map of a product. Each square is a space where there is nothing, or 0 to 9 for how much there is to see: a print or a label
+    stands out from folds and shadows. Nothing for something too thin to have a shape."""
+    from PIL import ImageFilter
+    Image, change = _pillow(), np.zeros(solid.shape, np.float32)
+    change[:, 1:] = np.abs(np.diff(pixels[..., :3], axis=1)).max(axis=2)
+    change[1:] = np.maximum(change[1:], np.abs(np.diff(pixels[..., :3], axis=0)).max(axis=2))
+    change[np.asarray(Image.fromarray(solid.astype(np.uint8) * 255).filter(ImageFilter.MinFilter(9))) == 0] = 0          # its outline is not something to see on it
+    size = tuple(max(1, round(side * MAP / max(solid.shape))) for side in solid.shape[::-1])
+    there, busy = (np.asarray(Image.fromarray(layer.astype(np.float32)).resize(size, Image.Resampling.BOX)) for layer in (solid, change))
+    level = np.minimum(9, busy * 10 / max(6.0, float(busy.max()))).astype(int)
+    return ["".join(str(much) if share > 0.5 else " " for share, much in zip(*row)) for row in zip(there, level)] if (there > 0.5).any() else []
+
+
+def together(shown: Sequence[Facts], width: float, height: float) -> List[Tuple[float, float, float, float]]:
+    """Where two products go in a room when the second stands in front of the first: equally large, as large as they can be, and in the middle.
+    Nothing there is to see on the first is covered. Returns the boxes of their pictures, inside the room."""
+    maps, scales, corners = [], [], []
+    for facts in shown:
+        squares = np.array([list(row) for row in facts.shape])
+        rows, columns = np.flatnonzero((squares != " ").any(axis=1)), np.flatnonzero((squares != " ").any(axis=0))
+        size = (np.ptp(rows) + 1, np.ptp(columns) + 1)
+        scale = 48 / math.sqrt(size[0] * size[1])                                   # both cover the same number of squares now
+        across, down = (first[0] + (np.arange(round(full * scale)) / scale).astype(int).clip(0, full - 1) for first, full in ((columns, size[1]), (rows, size[0])))
+        maps.append(np.pad(squares[np.ix_(down, across)], 2, constant_values=" "))   # with a little air around
+        scales.append(scale)
+        corners.append((columns[0] * scale, rows[0] * scale))
+    back, front = (one != " " for one in maps)
+    seen = np.lib.stride_tricks.sliding_window_view(np.pad(np.isin(maps[0], list("3456789")), 2), (5, 5)).any(axis=(2, 3))
+    (high, wide), (high2, wide2) = back.shape, front.shape
+    best = (0.0, 0.0, 0, 0)
+    for right in range(wide // 3, wide - 1):
+        for below in range(-high // 2, high // 2 + 1):
+            top, bottom, end = max(0, below), min(high, below + high2), min(wide, right + wide2)
+            over = front[top - below: bottom - below, : end - right]
+            hidden = (back[top:bottom, right:end] & over).sum() / back.sum()
+            if hidden > COVERED or (seen[top:bottom, right:end] & over).any():
+                continue
+            size = min(width / (max(wide, right + wide2) - 4), height / (max(high, below + high2) - min(0, below) - 4))
+            lift = abs(high - below - high2) / high
+            best = max(best, (size * (1 - hidden / 4 - lift / 8), size, right, below))
+    _, size, right, below = best
+    spots = [(0, max(0, -below)), (right, max(0, below))]
+    left, above = (width - size * (max(wide, right + wide2) - 4)) / 2, (height - size * (max(high, below + high2) - min(0, below) - 4)) / 2
+    return [(left + size * (x - corner[0]), above + size * (y - corner[1]), size * scale * len(facts.shape[0]), size * scale * len(facts.shape))
+            for (x, y), corner, scale, facts in zip(spots, corners, scales, shown)]
+
+
+def _cut_out(image: Any, ground: str) -> Any:
+    """The product alone. Its outline is evened out, because a JPEG frays it, and drawn in a little. A light product also fades into the colour around it
+    over a few pixels. In front of something else those would show as a rim, so they take the colour just inside. A light trim on a darker product stays."""
+    from PIL import ImageFilter
+    pixels = np.asarray(image.convert("RGB"), np.int16)
+    reach, solid = max(1.2, 0.004 * min(image.size)), ~_around(pixels, ground)
+    soft, softer = (np.asarray(_pillow().fromarray(solid.astype(np.uint8) * 255).filter(ImageFilter.GaussianBlur(by)), np.float32) / 255 for by in (reach, 2 * reach))
+    carried = _outwards(pixels, softer > 0.95, math.ceil(5 * reach))
+    here, inside = (np.abs(colours - _rgb(ground)).max(axis=2) for colours in (pixels, carried))
+    pixels = np.where(((here < inside) & (inside <= 8 * FAINT))[..., None], carried, pixels)
+    alpha = np.clip((soft - 0.6) * 2.5 * reach + 0.5, 0, 1) * 255                     # about one pixel from nothing to all
+    return _pillow().fromarray(np.dstack([pixels, alpha]).round().astype(np.uint8), "RGBA")
+
+
+def _outwards(pixels: np.ndarray, known: np.ndarray, steps: int) -> np.ndarray:
+    """The colours of the known pixels carried into the ones around them, a pixel at a time."""
+    def around(values: np.ndarray) -> np.ndarray:
+        wide = np.pad(values, [(1, 1), (1, 1)] + [(0, 0)] * (values.ndim - 2))
+        rows = wide[:-2] + wide[1:-1] + wide[2:]
+        return rows[:, :-2] + rows[:, 1:-1] + rows[:, 2:]
+    known = known.astype(np.float32)
+    colours = pixels * known[..., None]
+    for _ in range(steps):
+        count = around(known)
+        fresh = (known == 0) & (count > 0)
+        colours[fresh] = around(colours)[fresh] / count[fresh][:, None]
+        known[fresh] = 1
+    return np.where(known[..., None] > 0, colours, pixels)
 
 
 def _melted(image: Any, ground: str) -> Any:
