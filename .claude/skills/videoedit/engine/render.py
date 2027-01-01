@@ -198,6 +198,10 @@ class Progress:
             say(line)
             self.tell("Rendering")
 
+    def miss(self, problem: Problem) -> None:
+        with self.lock:
+            say("\n    ".join([f"  ✗ {problem}", *problem.fix.splitlines()]))
+
     def close(self) -> None:
         self.path.unlink(missing_ok=True)
 
@@ -216,8 +220,13 @@ def _capturing(page: str) -> Dict[str, str]:
     return {"PRODUCER_FORCE_SCREENSHOT": "true"} if re.search(r"getContext\(\s*[\"'`]webgl", page) else {}
 
 
+def _patience(frames: int) -> int:
+    """Seconds one clip may take. Without a graphics card, a page in 3D with other clips beside it can need most of a minute per frame."""
+    return max(1800, 60 * frames)
+
+
 def render_clips(video: Video, easel: board.Easel, clips: Sequence[Clip], progress: Progress) -> None:
-    """Render what the cache does not hold yet, several clips side by side."""
+    """Render what the cache does not hold yet, several clips side by side. One that fails leaves the others be: they are kept, and the next render makes only what is missing."""
     build = video.work / "build"
     shutil.rmtree(build, ignore_errors=True)
     footage = build / "footage"
@@ -239,14 +248,23 @@ def render_clips(video: Video, easel: board.Easel, clips: Sequence[Clip], progre
         # HyperFrames would let only one render run at a time, and keep a copy of every page in the home folder.
         # These share the machine by _side_by_side, and whatever they leave behind goes with the build folder.
         run([*command, "render", folder, "-o", folder / "clip.mp4", "--fps", scenes.rate(video.fps), "-q", QUALITY, "--workers", browsers, "--frames-cache-dir", "off", "--quiet"],
-            env={**env, **_capturing(clip.page), "HYPERFRAMES_RENDER_LOCK": "off", "HYPERFRAMES_HISTORY_ROOT": str(build / "history")}, what=f"HyperFrames, rendering {clip.beat} ({FORMATS[clip.format]['label']})", timeout=1800)
+            env={**env, **_capturing(clip.page), "HYPERFRAMES_RENDER_LOCK": "off", "HYPERFRAMES_HISTORY_ROOT": str(build / "history")}, what=f"HyperFrames, rendering {clip.beat} ({FORMATS[clip.format]['label']})", timeout=_patience(clip.frames))
         _exactly(folder / "clip.mp4", clip.frames)
         os.replace(folder / "clip.mp4", video.cache / clip.file)
         shutil.rmtree(folder)
         progress.step(f"  {clip.beat} {FORMATS[clip.format]['label']}: {clip.frames / float(video.fps):.1f} s of video in {time.monotonic() - began:.0f} s")
 
+    def attempt(clip: Clip) -> Optional[Problem]:
+        try:
+            return render(clip)
+        except Problem as problem:
+            progress.miss(problem)
+            return problem
+
     with ThreadPoolExecutor(together) as pool:
-        list(pool.map(render, sorted(clips, key=lambda clip: -clip.frames)))       # the longest first, so the last ones finish together
+        failed = [problem for problem in pool.map(attempt, sorted(clips, key=lambda clip: -clip.frames)) if problem]       # the longest first, so the last ones finish together
+    if failed:
+        raise failed[0] if len(failed) == 1 else Problem(f"{len(failed)} of {len(clips)} clips were not rendered.", f"{failed[0]} {failed[0].fix}".strip())
     shutil.rmtree(build)
 
 

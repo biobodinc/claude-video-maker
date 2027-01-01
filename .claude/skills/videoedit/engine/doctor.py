@@ -256,6 +256,10 @@ def hyperframes_command(project: Project) -> Tuple[List[str], Dict[str, str]]:
     browser = (load_json(project.tools / "browser.json", {}) or {}).get("hyperframes_browser")
     if browser and Path(browser).is_file():
         env.setdefault("HYPERFRAMES_BROWSER_PATH", browser)
+    # HyperFrames hides most variables from its browser. A cloud machine chooses a far quicker way to draw 3D with these, for the same picture.
+    chosen = sorted(name for name in env if name.startswith(("CHROMIUM_", "SWIFTSHADER_")))
+    if chosen:
+        env.setdefault("HYPERFRAMES_CHROME_ENV_PASSTHROUGH", ",".join(chosen))
     return ["node", str(folder / "bin" / "hyperframes.mjs")], env
 
 

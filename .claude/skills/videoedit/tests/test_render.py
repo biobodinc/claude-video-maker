@@ -12,12 +12,14 @@ import tempfile
 import unittest
 from fractions import Fraction
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
 import numpy as np
 
 import fixture
-from engine import board, hdr, media, reference, render, review, rough, scenes, sound, style, subtitles, sync
-from engine.core import FORMATS, Problem, Video
+from engine import board, doctor, hdr, media, reference, render, review, rough, scenes, sound, style, subtitles, sync
+from engine.core import FORMATS, Problem, Project, Video
 
 TOOLS = fixture.SKILL.parents[2] / ".tools"
 CLIPS = [(10, 52), (80, 131), (131, 170), (200, 263)]           # the second join only looks like a cut: nothing is missing there
@@ -278,6 +280,63 @@ class Subtitles(unittest.TestCase):
 
     def test_a_moment_just_before_the_full_minute(self):
         self.assertEqual(subtitles._stamp(59.9996), "00:01:00,000")
+
+
+class SideBySide(unittest.TestCase):
+    """Rendering several clips at once, with HyperFrames standing by."""
+    def render(self, *broken):
+        """What was printed, the problem raised, the clips kept and how long each was given, when the clips named in `broken` fail."""
+        given, out, clips = {}, io.StringIO(), [render.Clip(f"b{number}", "short", frames, "<html>", (), "key") for number, frames in ((1, 20), (2, 400), (3, 60))]
+
+        def hyperframes(command, what, timeout, **_):
+            folder = Path(command[command.index("-o") + 1]).parent
+            given[folder.name] = timeout
+            if folder.name.split("-")[0] in broken:
+                raise Problem(f"{what} failed.", "its own last words")
+            (folder / "clip.mp4").write_bytes(b"a clip")
+
+        with tempfile.TemporaryDirectory() as folder, contextlib.redirect_stdout(out), \
+                mock.patch.object(render, "run", hyperframes), mock.patch.object(render, "_exactly"), mock.patch.object(render.style, "put_assets", lambda project, folder, look: folder.mkdir(parents=True)):
+            video = SimpleNamespace(work=Path(folder) / "work", cache=Path(folder) / "cache", project=Project(Path(folder)), fps=Fraction(30))
+            video.work.mkdir()
+            with mock.patch.object(render, "hyperframes_command", lambda project: ([], {})):
+                try:
+                    problem = render.render_clips(video, SimpleNamespace(board={"style": {}}), clips, render.Progress(video, len(clips)))
+                except Problem as raised:
+                    problem = raised
+            return out.getvalue(), problem, sorted(path.name for path in video.cache.iterdir()), given
+
+    def test_every_clip_is_kept_and_a_long_one_gets_longer(self):
+        _, problem, kept, given = self.render()
+        self.assertIsNone(problem)
+        self.assertEqual(kept, ["b1-short-key.mp4", "b2-short-key.mp4", "b3-short-key.mp4"])
+        self.assertEqual(given["b1-short"], 1800)
+        self.assertGreater(given["b2-short"], given["b3-short"])
+
+    def test_a_clip_that_fails_leaves_the_others_be(self):
+        _, problem, kept, _ = self.render("b2")                                    # the longest, so the first to start
+        self.assertEqual(kept, ["b1-short-key.mp4", "b3-short-key.mp4"])
+        self.assertIn("rendering b2", str(problem))
+        self.assertIn("its own last words", problem.fix)
+
+    def test_every_failure_is_told(self):
+        said, problem, kept, _ = self.render("b1", "b3")
+        self.assertEqual(kept, ["b2-short-key.mp4"])
+        self.assertEqual(said.count("its own last words"), 2)
+        self.assertTrue(str(problem).startswith("2 of 3 clips"), problem)
+
+
+@unittest.skipUnless((TOOLS / "node_modules" / "hyperframes").is_dir(), "HyperFrames is not installed")
+class Browser(unittest.TestCase):
+    def passed_on(self, **variables):
+        with mock.patch.dict(os.environ, variables):
+            for name in [name for name in os.environ if name.startswith(("CHROMIUM_", "SWIFTSHADER_", "HYPERFRAMES_CHROME")) and name not in variables]:
+                del os.environ[name]
+            return doctor.hyperframes_command(Project(TOOLS.parent))[1].get("HYPERFRAMES_CHROME_ENV_PASSTHROUGH")
+
+    def test_the_computers_way_of_drawing_3d_reaches_hyperframes(self):
+        self.assertEqual(self.passed_on(CHROMIUM_WEBGL_RENDERER="quick", SWIFTSHADER_THREADS="0", SOME_TOKEN="x"), "CHROMIUM_WEBGL_RENDERER,SWIFTSHADER_THREADS")
+        self.assertIsNone(self.passed_on())
 
 
 @unittest.skipUnless((TOOLS / "node_modules" / "hyperframes").is_dir(), "HyperFrames is not installed")

@@ -72,6 +72,7 @@ It takes about three to four times the length of the video on a laptop with four
 | What you see | What to do |
 |---|---|
 | "is not approved yet, so nothing gets animated" | That is meant to happen. Ask them. |
+| A clip failed, or took too long | Every other clip is finished and kept. Put right what the reason names, usually that beat's page, and run `ve.py render` again: it only makes what is missing. |
 | "came out with … frames instead of" | Render again. If it happens again at the same beat, the recording is damaged at that point. |
 | A place is out of step | `ve.py render` again. If it stays, look at the time it names in the finished video, and don't hand it over as done. |
 | No space left | `cache/` and `work/` in `videos/<name>/` can be deleted; they are made again. Never delete anything in `raw/`, `references/` or `B-roll/` to make room. |
