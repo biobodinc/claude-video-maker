@@ -330,7 +330,7 @@ def _render(video: Video) -> Dict[str, Any]:
     result = {
         "version": before.get("version", 0) + (not same), "at": now(), "cut_version": None if video.ad else easel.cuts["version"], "board_version": easel.board["version"], "frames": easel.timeline.frames,
         "recipe": recipe, "files": files, "subtitles": "" if video.ad else f"{video.slug}.srt", "sound": level, "took": round(time.monotonic() - began), "rendered": len(beats),
-        "beats": [{"id": place["id"], "from": place["from"], "to": place["to"], "line": place["line"], "kind": easel.beats[place["id"]]["visual"]["kind"],
+        "beats": [{"id": place["id"], "from": place["from"], "to": place["to"], "line": place["line"], **{key: value for key, value in easel.beats[place["id"]]["visual"].items() if key in ("kind", "called")},
                    "missing": easel.missing(easel.visual(place["id"])), "fresh": place["id"] in new,
                    "clips": {clip.format: clip.file for clip in clips if clip.beat == place["id"]}} for place in easel.placed],
         "sync": checks, "approved": before["approved"] if same else None,

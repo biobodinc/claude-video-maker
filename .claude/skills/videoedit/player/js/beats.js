@@ -9,6 +9,9 @@ export const KINDS = {
   photo: "Photo", product: "Product", photos: "Several photos", price: "Price", end: "Closing card",
 };
 
+/** What a beat is called: by the name its own page was given, otherwise by its kind. */
+export const nameOf = ({ kind, called }) => called || KINDS[kind];
+
 /** An ad's beats play in their own order, each for its own number of frames. */
 export function laidOut(beats) {
   let at = 0;

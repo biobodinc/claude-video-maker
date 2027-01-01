@@ -1,5 +1,5 @@
 /** The storyboard tab: every beat with its line, its stills and what will move, and a run-through of them against the voice, or an ad's music. */
-import { KINDS, laidOut, resolve } from "./beats.js";
+import { laidOut, nameOf, resolve } from "./beats.js";
 import { Timeline } from "./cuts.js";
 import { clock, el, icon, length, plural, toast } from "./dom.js";
 import { Notes } from "./notes.js";
@@ -66,7 +66,7 @@ export class Storyboard {
       this.cards.replaceChildren(...this.placed.map((place, i) => this.card(this.views.get(place.id), i + 1)), ...this.resting(board));
       if (failed) this.cards.prepend(el("li.ask", {}, el("p", {}, `The stills could not be drawn again: ${failed}`)));
     }
-    this.strip.show(this.placed.map((place) => ({ id: place.id, start: place.from / this.rate, end: place.to / this.rate, line: place.line, name: KINDS[this.beats.get(place.id).visual.kind], mark: this.views.get(place.id).entry?.missing ? "missing" : "" })), this.timeline.seconds);
+    this.strip.show(this.placed.map((place) => ({ id: place.id, start: place.from / this.rate, end: place.to / this.rate, line: place.line, name: nameOf(this.beats.get(place.id).visual), mark: this.views.get(place.id).entry?.missing ? "missing" : "" })), this.timeline.seconds);
     this.now = undefined;
     this.showVerdict();
     this.notes.show();
@@ -77,7 +77,7 @@ export class Storyboard {
     const seconds = (place.to - place.from) / this.rate, formats = this.app.formats;
     const opening = !this.ad && this.words.find((word) => word.id === beat.anchor.word), moved = opening && place.words[0] !== opening.id && number > 1;
     return el("li.beat", { "data-beat": place.id },
-      el("header", {}, el("b", {}, String(number)), el("h3", {}, KINDS[beat.visual.kind]), el("span.soft.time", {}, `${clock(place.from / this.rate)}, ${seconds.toFixed(1)} s`)),
+      el("header", {}, el("b", {}, String(number)), el("h3", {}, nameOf(beat.visual)), el("span.soft.time", {}, `${clock(place.from / this.rate)}, ${seconds.toFixed(1)} s`)),
       el(`div.stills${late ? ".late" : ""}`, {}, formats.map((format) => el(`button.still.${format}`, { onclick: () => (this.shapes.pick(format), this.jumpTo(place.id)), "aria-label": `Beat ${number}, ${FORMAT_NAMES[format]} still` },
         entry?.stills[format] ? el("img", { src: this.desk.media(`work/board/${entry.stills[format]}`), alt: "", loading: "lazy" }) : null)), late && el("span.late-word", {}, late)),
       el("div.about", {}, place.line ? el("blockquote", {}, `“${place.line}”`) : el("p.soft", {}, "No words on screen."),

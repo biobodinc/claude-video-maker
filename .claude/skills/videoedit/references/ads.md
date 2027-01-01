@@ -92,7 +92,7 @@ ve.py board spring-sale --drop b4
 | `list` | One to six short points, one after another | **`items`**, `text` (a heading), `note`, `file`, `side`, `field` |
 | `price` | The price as large as it goes, the old one struck out | **`price`**, `was`, `text`, `note`, `file`, `side`, `field` |
 | `end` | The closing card: logo or name, what to do, where. It stays until the last frame. | `text`, `address`, `note`, `logo` (another picture, or `false`), `name`, `file`, `field` |
-| `custom` | [A page of your own](#a-scene-of-your-own) | **`page`**, **`moves`**, `file` or `files`, `still` |
+| `custom` | [A page of your own](#a-scene-of-your-own) | **`page`**, **`moves`**, `called`, `file` or `files`, `still` |
 
 ## Options
 
@@ -148,7 +148,7 @@ If they want to keep a brand's look for later ads, offer to save it as in step 7
 When no kind shows it, write a page fragment into `videos/spring-sale/`, as in [visuals.md](visuals.md#a-scene-of-your-own); the same rules hold. Nobody is on screen underneath, so the page starts with its own field of colour. Pictures are numbered in the order the plan names them; a cut-out works best, because a product on white brings its white along.
 
 ```json
-{"visual": {"kind": "custom", "page": "turn.html", "file": "tee-cream.png", "moves": "The shirt swings into place and settles."}}
+{"visual": {"kind": "custom", "page": "turn.html", "called": "The swing", "file": "tee-cream.png", "moves": "The shirt swings into place and settles."}}
 ```
 
 ```html

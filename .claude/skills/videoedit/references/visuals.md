@@ -67,7 +67,7 @@ Someone who only wants the cut, without graphics, gets one `talk` beat per parag
 | `lower` | A name strip runs in from the left edge | The same, higher up | **`name`**, `role`, `at`, `zoom` |
 | `broll` | Other footage or a picture, full frame, while the voice goes on | The same | **`needs`**, `file`, `start`, `move`, `fit`, `media_focus`, `label`, `at` |
 | `split` | The speaker and other footage side by side | Footage above, speaker below | **`needs`**, `file`, `start`, `side`, `move`, `fit`, `media_focus`, `at`, `zoom` |
-| `custom` | Your own page over the speaker | The same | **`page`**, **`moves`**, `still`, `zoom` |
+| `custom` | Your own page over the speaker | The same | **`page`**, **`moves`**, `called`, `still`, `zoom` |
 
 Good to know:
 
@@ -139,7 +139,7 @@ When none of the kinds shows it, write a page fragment into `videos/my-video/`, 
                          "moves": "A line runs from idea to finished video, and a dot lands on each step as you name it."}}
 ```
 
-`moves` is the sentence the person reads on the board. `still` is the second at which the still is taken. The speaker is on screen underneath, full frame (filmed upright and shown at 16:9: the middle 864 px). One fragment serves both shapes, so place things by `BEAT.safe`:
+`moves` is the sentence the person reads on the board, and `called` the name above it, so that they can say which scene they mean. `still` is the second at which the still is taken. The speaker is on screen underneath, full frame (filmed upright and shown at 16:9: the middle 864 px). One fragment serves both shapes, so place things by `BEAT.safe`:
 
 ```html
 <style>

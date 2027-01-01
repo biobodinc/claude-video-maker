@@ -1,5 +1,5 @@
 /** The edit tab: the finished video, its beats, notes on any moment of it, and what the sync check found. */
-import { KINDS } from "./beats.js";
+import { nameOf } from "./beats.js";
 import { clock, el, icon, plural, toast } from "./dom.js";
 import { Notes } from "./notes.js";
 import { Strip } from "./strip.js";
@@ -45,7 +45,7 @@ export class Edit {
     this.desktop.hidden = !render;
     this.waiting.hidden = Boolean(render);
     if (!render) return this.showGates();
-    this.beats = render.beats.map((beat) => ({ ...beat, start: beat.from / this.rate, end: beat.to / this.rate, name: KINDS[beat.kind] }));
+    this.beats = render.beats.map((beat) => ({ ...beat, start: beat.from / this.rate, end: beat.to / this.rate, name: nameOf(beat) }));
     this.seconds = render.frames / this.rate;
     this.load();
     this.notes.show();

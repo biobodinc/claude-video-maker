@@ -674,12 +674,13 @@ class Finished(Shop):
   tl.fromTo(clock, { at: 0 }, { at: BEAT.seconds, duration: BEAT.seconds, ease: "none" }, 0);
   draw(0);
 </script>''', "utf-8")
-        self.change({"id": "b2", "visual": {"kind": "custom", "page": "solid.html", "moves": "It fills with red."}})
+        self.change({"id": "b2", "visual": {"kind": "custom", "page": "solid.html", "called": "All red", "moves": "It fills with red."}})
         self.assertIn("b2", self.again())
         beat = self.video.read("render")["beats"][1]
         raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(self.path("short")), "-vf", f"trim=start_frame={beat['from']}:end_frame={beat['to']},setpts=PTS-STARTPTS,scale=8:8:flags=area,format=rgb24", "-f", "rawvideo", "-"], check=True, stdout=subprocess.PIPE).stdout
         red = np.frombuffer(raw, np.uint8).reshape(-1, 64, 3)[:, :, 0].mean(axis=1)
         self.assertEqual(len(red), beat["to"] - beat["from"])
+        self.assertEqual((beat["called"], "called" in self.first["beats"][1]), ("All red", False))            # what the person knows the scene by
         self.assertLess(np.abs(red - np.linspace(0, 255, len(red), endpoint=False)).max(), 12)
 
     def test_only_a_page_that_draws_in_3d_is_photographed(self):
