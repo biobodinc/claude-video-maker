@@ -15,12 +15,13 @@ from typing import Any, Dict, List, Sequence
 
 from . import board, review, rough
 from .core import SKILL, Problem, Video, clock, digest, ffmpeg, now, save_json, say
-from .media import PLAYER_RATE, count_frames, wav_header
+from .media import PLAYER_RATE, Media, count_frames, probe, wav_header
 
 PLAYER = SKILL / "player"
 FILE_LIMIT, CALL_LIMIT, CALL_FILES = 28 << 20, 60 << 20, 250      # a little under what a page may hold: 32 MiB a file, 64 MiB and 256 files a call
 STILLS_LIMIT = 14 << 20                                           # all storyboard stills together; they travel inside pack.json
 LEAST_BITRATE = 160_000                                           # below this a talking head stops being judgeable
+CRISP = 0.05                                                      # bits for every pixel; with fewer, a lighter copy looks better at a smaller size
 SOUND_CHUNKS = 58                                                 # ten-second chunks in one part; playback.js reads the sound in the same chunks
 CAPABILITIES = {"db": {}, "ui": {"claims": "all"}}
 
@@ -76,20 +77,25 @@ def _stills(video: Video, names: Sequence[str]) -> Dict[str, str]:
 
 
 def _light(source: Path, out: Path, seconds: float) -> None:
-    """The file itself when it is small enough, else a copy of the same length that is."""
+    """The file itself when it is small enough, else a copy of the same length that is. A finished video gives up as little as it can: it gets judged here."""
     if source.stat().st_size <= FILE_LIMIT:
         return _copy(source, out)
-    sound = 96_000 if source.parent.name == "out" else 0
-    bitrate = int(FILE_LIMIT * 8 * 0.94 / seconds) - sound
+    finished, room = source.parent.name == "out", int(FILE_LIMIT * 8 * 0.94 / seconds)
+    sound = 0 if not finished else 192_000 if room > 3_000_000 else 96_000
+    bitrate = room - sound
     if bitrate < LEAST_BITRATE:
         raise Problem(f"{source.name} is {clock(seconds)} long, too long for a hosted page.", "Use the player on the computer instead: ve.py open")
     out.parent.mkdir(parents=True, exist_ok=True)
     say(f"Making a lighter copy of {source.name} for the page")
     # One pass with a hard ceiling keeps frame times exactly as they are, which the cut and the notes depend on.
-    ffmpeg("-y", "-i", source, "-vf", "scale=w=1280:h=1280:force_original_aspect_ratio=decrease:force_divisible_by=2", "-c:v", "libx264", "-preset", "medium", "-b:v", bitrate, "-maxrate", int(bitrate * 1.4), "-bufsize", bitrate * 4,
+    ffmpeg("-y", "-i", source, *(() if finished and _full_size(bitrate, probe(source)) else ("-vf", "scale=w=1280:h=1280:force_original_aspect_ratio=decrease:force_divisible_by=2")), "-c:v", "libx264", "-preset", "medium", "-b:v", bitrate, "-maxrate", int(bitrate * 1.4), "-bufsize", bitrate * 4,
            "-g", 60, "-bf", "0", *(("-c:a", "aac", "-b:a", sound) if sound else ("-an",)), "-fps_mode", "passthrough", "-movflags", "+faststart", "-map_metadata", "-1", out, what="Making a lighter copy")
     if count_frames(out) != count_frames(source) or out.stat().st_size > 32 << 20:
         raise Problem(f"The lighter copy of {source.name} came out wrong.", "Use the player on the computer instead: ve.py open")
+
+
+def _full_size(bitrate: int, look: Media) -> bool:
+    return bitrate >= CRISP * look.width * look.height * look.fps
 
 
 def _sound(source: Path, folder: Path) -> List[str]:

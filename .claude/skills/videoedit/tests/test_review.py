@@ -5,12 +5,14 @@ import io
 import shutil
 import tempfile
 import unittest
+from fractions import Fraction
 from pathlib import Path
 from unittest import mock
 
 import fixture
 from engine import board, pack, review, rough, style
 from engine.core import Problem
+from engine.media import Media
 
 CLIPS = [(10, 52), (80, 131), (131, 170), (200, 263)]
 PLAIN = {"kind": "talk", "zoom": 1.0, "push": "none"}
@@ -184,6 +186,10 @@ class Decisions(unittest.TestCase):
             self.assertEqual(pack.read_decisions(text)["pack"], "p1")
         with self.assertRaises(Problem):
             pack.read_decisions('{"exists": false}')
+
+    def test_a_finished_video_is_shown_at_full_size_while_every_pixel_gets_its_share(self):
+        look = Media(30, 1080, 1920, Fraction(60), False, "", "h264", "aac")
+        self.assertEqual([pack._full_size(int(pack.FILE_LIMIT * 8 * 0.94 / seconds), look) for seconds in (30, 90)], [True, False])
 
     # ------------------------------------------------------------ hearing it again
 
