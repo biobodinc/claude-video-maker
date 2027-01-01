@@ -18,6 +18,7 @@ from .doctor import hyperframes_command
 PARTS = ("lint", "runtime", "layout", "motion", "contrast")
 MEANT = {"canvas_covered", "composition_file_too_large"}     # a field of colour over everything is the design, and nobody edits these pages by hand
 AGAIN = 0.8                                # seconds after everything has arrived, to look a second time
+PATIENCE = 1200                            # seconds for one page: a hand-written 3D scene takes over a minute alone, and four at once share the processor
 
 
 def check(video: Video, names: Sequence[str] = ()) -> Dict[str, Any]:
@@ -45,8 +46,12 @@ def check(video: Video, names: Sequence[str] = ()) -> Dict[str, Any]:
 def _ask(video: Video, name: str, look: str, when: Sequence[str]) -> List[Dict[str, Any]]:
     command, env = hyperframes_command(video.project)
     page = board.page_file(video, name, look)
-    done = subprocess.run([*command, "check", str(page), "--json", "--no-cache", "--no-craft", *when], stdin=subprocess.DEVNULL, capture_output=True, timeout=300,
-                          env={**env, "HYPERFRAMES_HISTORY_ROOT": str(video.work / "build" / "history")})
+    try:
+        done = subprocess.run([*command, "check", str(page), "--json", "--no-cache", "--no-craft", *when], stdin=subprocess.DEVNULL, capture_output=True, timeout=PATIENCE,
+                              env={**env, "HYPERFRAMES_HISTORY_ROOT": str(video.work / "build" / "history")})
+    except subprocess.TimeoutExpired:
+        raise Problem(f"HyperFrames was still checking {name} ({FORMATS[look]['label']}) after {PATIENCE // 60} minutes.",
+                      f"Check it alone, while nothing else is running: ve.py check {video.slug} --beat {name}") from None
     try:                                                      # it leaves with 1 when it has found something, and still says what
         answer = json.loads(done.stdout)
     except ValueError:
