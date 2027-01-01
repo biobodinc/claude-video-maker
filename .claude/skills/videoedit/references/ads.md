@@ -116,7 +116,7 @@ In a page of your own, list words that its script writes under `"says"`, so they
 
 With a length, the ad lasts exactly that long and the time is shared out by how much there is to read and to see. Without one (`"length": null`) every beat gets the time it needs. When the board says that it moves fast, or that a beat has a lot to read, take words or beats away.
 
-The only sound file beside the pictures is used from its beginning. It is brought to −14 LUFS, as YouTube plays it, and fades out at the end; its speed and pitch stay as they are. `music` in a plan is `true` for the piece that is there, `false` for silence, or a certain piece from a certain second: `{"file": "tune.mp3", "start": 12.5}`.
+The only sound file beside the pictures is used from its beginning. It is brought to −14 LUFS, as YouTube plays it, and fades out at the end; its speed and pitch stay as they are. `music` in a plan is `true` for the piece that is there, `false` for silence, or a certain piece from a certain second: `{"file": "tune.mp3", "start": 12.5}`. The fade takes 1.2 seconds; `"fade": 0.3` makes it shorter, and `"fade": 0` keeps the ending of a piece that was cut to length already.
 
 - Start where the piece gets going, not on its quiet intro. If too little is left after `start`, the board says when the music would stop.
 - Ask whether they may use the piece in an ad. A song they can stream usually isn't cleared for that, and a library that is free for creators often wants a licence for a company's own ads. Tell them which credit it asks for.

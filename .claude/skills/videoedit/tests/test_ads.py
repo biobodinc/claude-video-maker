@@ -571,6 +571,10 @@ class Hearing(Shop):
                 np.testing.assert_allclose(heard[:2400] * 2 ** 0.5, tune[:2400], atol=2e-3)
             self.assertLess(level(heard[-960:]), 0.1 * level(heard[middle]))
             self.assertGreater(level(heard[-int(1.4 * 48000): -int(1.2 * 48000)]), 0)
+        heard, _ = self.programme(music={"file": "tune.wav", "start": 0, "fade": 0})                         # its own ending is left alone as well
+        whole = len(heard)
+        np.testing.assert_allclose(heard[-4800:] * 2 ** 0.5, tune[whole - 4800: whole], atol=2e-3)
+        self.refused(lambda: self.change(music={"file": "tune.wav", "fade": 60}), "fade")
 
     def test_music_that_is_too_short_leaves_silence_and_is_named(self):
         heard, _ = self.programme(music={"file": "tune.wav", "start": 3.0})                                  # 3 s left for an ad of 5

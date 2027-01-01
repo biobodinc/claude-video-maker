@@ -261,6 +261,8 @@ def _music(video: Video, given: Material, wanted: Any) -> Any:
         raise Problem("The plan's “music” can't be read.", 'Use true for the music that is there, false for silence, or {"file": "name.mp3", "start": 12} to start at second 12 of it.')
     if wanted.get("bpm") is not None and not (isinstance(wanted["bpm"], (int, float)) and 40 <= wanted["bpm"] <= 240):
         raise Problem("The music's “bpm” can't be right.", "It is how many beats the music has in a minute, from 40 to 240. Leave it out when you don't know.")
+    if not (isinstance(wanted.get("fade", 0), (int, float)) and 0 <= wanted.get("fade", 0) <= 10):
+        raise Problem("The music's “fade” can't be right.", "It is how many seconds the music takes to fade out at the end, from 0 to 10. Use 0 for a piece with an ending of its own.")
     path = _file(video.project, wanted["file"], MUSIC_TYPES, [video.project.absolute(place) for place in video.meta["material"]]) if wanted.get("file") else given.music
     if not path:
         return None
@@ -424,7 +426,7 @@ class Easel:
         """The music as the finished videos depend on it: another file under the same name counts as a change."""
         music = self.board["music"]
         path = self.video.project.absolute(music["file"]) if music else None
-        return [music["start"], fingerprint(path) if path.is_file() else "gone"] if path else None
+        return [music["start"], fingerprint(path) if path.is_file() else "gone", *([music["fade"]] if "fade" in music else [])] if path else None
 
     def remarks(self) -> List[str]:
         """What to know about the ad as a whole."""
