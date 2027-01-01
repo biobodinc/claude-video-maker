@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import math
 import os
+import re
 import shutil
 import threading
 import time
@@ -209,6 +210,12 @@ def _side_by_side(clips: int) -> Tuple[int, int]:
     return together, max(1, room // together)
 
 
+def _capturing(page: str) -> Dict[str, str]:
+    """A page that draws in 3D keeps a computer without a graphics card busy for a second or more per frame.
+    HyperFrames' quick way of taking frames gives up on that, so such a page is photographed instead."""
+    return {"PRODUCER_FORCE_SCREENSHOT": "true"} if re.search(r"getContext\(\s*[\"'`]webgl", page) else {}
+
+
 def render_clips(video: Video, easel: board.Easel, clips: Sequence[Clip], progress: Progress) -> None:
     """Render what the cache does not hold yet, several clips side by side."""
     build = video.work / "build"
@@ -232,7 +239,7 @@ def render_clips(video: Video, easel: board.Easel, clips: Sequence[Clip], progre
         # HyperFrames would let only one render run at a time, and keep a copy of every page in the home folder.
         # These share the machine by _side_by_side, and whatever they leave behind goes with the build folder.
         run([*command, "render", folder, "-o", folder / "clip.mp4", "--fps", scenes.rate(video.fps), "-q", QUALITY, "--workers", browsers, "--frames-cache-dir", "off", "--quiet"],
-            env={**env, "HYPERFRAMES_RENDER_LOCK": "off", "HYPERFRAMES_HISTORY_ROOT": str(build / "history")}, what=f"HyperFrames, rendering {clip.beat} ({FORMATS[clip.format]['label']})", timeout=1800)
+            env={**env, **_capturing(clip.page), "HYPERFRAMES_RENDER_LOCK": "off", "HYPERFRAMES_HISTORY_ROOT": str(build / "history")}, what=f"HyperFrames, rendering {clip.beat} ({FORMATS[clip.format]['label']})", timeout=1800)
         _exactly(folder / "clip.mp4", clip.frames)
         os.replace(folder / "clip.mp4", video.cache / clip.file)
         shutil.rmtree(folder)

@@ -53,8 +53,9 @@ async function stills(browser, { pages, scale, together = 4 }) {
       const page = await browser.newPage({ viewport: { width: job.width, height: job.height }, deviceScaleFactor: scale || 1 });
       page.on("pageerror", (error) => problems.push(`${job.timeline}: ${error.message}`));
       try {
-        await page.goto(job.url, { waitUntil: "load" });
-        await page.waitForFunction((name) => Boolean(window.__timelines?.[name]), job.timeline, { timeout: 10000 });      // a timeline has then(), so never return it
+        const timeout = 90000;                                       // a page of one's own may set up a whole 3D scene first, with three more doing the same
+        await page.goto(job.url, { waitUntil: "load", timeout });
+        await page.waitForFunction((name) => Boolean(window.__timelines?.[name]), job.timeline, { timeout });      // a timeline has then(), so never return it
         await page.evaluate(async ({ name, at }) => {
           window.__timelines[name].seek(at);
           await Promise.all([...document.images].map((image) => image.decode()));

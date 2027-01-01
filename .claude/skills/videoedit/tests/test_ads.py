@@ -661,6 +661,27 @@ class Finished(Shop):
             raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(self.path(name)), "-map", "0:a", "-f", "f32le", "-"], check=True, stdout=subprocess.PIPE).stdout
             self.assertLess(np.abs(np.frombuffer(raw, np.float32)).max(), 1e-4)
 
+    def test_5_a_page_may_draw_in_3d(self):
+        """WebGL reaches the video, and every frame shows its own moment."""
+        (self.video.dir / "solid.html").write_text('''<canvas id="solid" width="64" height="64" style="position:absolute;inset:0;width:100%;height:100%"></canvas>
+<script>
+  const gl = document.querySelector("#solid").getContext("webgl2", { preserveDrawingBuffer: true }), draw = (at) => { gl.clearColor(at / BEAT.seconds, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT); };
+  const clock = { time: 0, get at() { return this.time; }, set at(value) { this.time = value; draw(value); } };
+  tl.fromTo(clock, { at: 0 }, { at: BEAT.seconds, duration: BEAT.seconds, ease: "none" }, 0);
+  draw(0);
+</script>''', "utf-8")
+        self.change({"id": "b2", "visual": {"kind": "custom", "page": "solid.html", "moves": "It fills with red."}})
+        self.assertIn("b2", self.again())
+        beat = self.video.read("render")["beats"][1]
+        raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(self.path("short")), "-vf", f"trim=start_frame={beat['from']}:end_frame={beat['to']},setpts=PTS-STARTPTS,scale=8:8:flags=area,format=rgb24", "-f", "rawvideo", "-"], check=True, stdout=subprocess.PIPE).stdout
+        red = np.frombuffer(raw, np.uint8).reshape(-1, 64, 3)[:, :, 0].mean(axis=1)
+        self.assertEqual(len(red), beat["to"] - beat["from"])
+        self.assertLess(np.abs(red - np.linspace(0, 255, len(red), endpoint=False)).max(), 12)
+
+    def test_only_a_page_that_draws_in_3d_is_photographed(self):
+        self.assertEqual(render._capturing("<script>canvas.getContext('webgl2', {})</script>"), {"PRODUCER_FORCE_SCREENSHOT": "true"})
+        self.assertEqual(render._capturing("<p>Heavy cotton</p><script>canvas.getContext('2d')</script>"), {})
+
 
 if __name__ == "__main__":
     unittest.main()

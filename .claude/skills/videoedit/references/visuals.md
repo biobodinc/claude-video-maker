@@ -179,6 +179,18 @@ When none of the kinds shows it, write a page fragment into `videos/my-video/`, 
 - No files or addresses of its own. Inline SVG and data URLs are fine.
 - One plain `<script>` tag without attributes, or none.
 
+**Drawing in 3D** works too, with WebGL on a canvas. Without a graphics card a frame can take a second or more, so let every frame be drawn once. The renderer asks for each one three times, twice a thousandth of a second beside it:
+
+```js
+let drawn = -1;
+const draw = (at) => { const frame = Math.round(at * 60); if (frame !== drawn) { drawn = frame; paint(frame / 60); } };    // 60: the video's frame rate
+const clock = { time: 0, get at() { return this.time; }, set at(value) { this.time = value; draw(value); } };
+tl.fromTo(clock, { at: 0 }, { at: BEAT.seconds, duration: BEAT.seconds, ease: "none" }, 0);
+draw(0);
+```
+
+`paint` has to finish before it returns, with everything in the picture a function of the time. Ask for the canvas with `preserveDrawingBuffer: true`, and make it `devicePixelRatio` smaller for the stills, which are drawn several at a time.
+
 Use IDs that are not taken: `field`, `take`, `title`, `label`, `line`, `number` and `cap0` onwards belong to the built-in parts.
 
 ## Before they see it
